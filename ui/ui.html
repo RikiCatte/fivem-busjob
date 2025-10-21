@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+    <link rel="stylesheet" href="style/style.css" />
+    <link
+      rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css"
+      integrity="sha512-Evv84Mr4kqVGRNSgIGL/F/aIDqQb7xQ2vcrdIwxfjThSH8CSR7PBEakCr51Ck+w+/U6swU2Im1vVX0SVk9ABhg=="
+      crossorigin="anonymous"
+      referrerpolicy="no-referrer"
+    />
+    <style>
+      .bg {
+        background-color: rgba(14, 14, 14, 0.85);
+      }
+      @font-face {
+        font-family: "SFPRODISPLAYBOLD";
+        src: url("fonts/SFPRODISPLAYBOLD.OTF");
+      }
+      @font-face {
+        font-family: "SFPRODISPLAYMEDIUM";
+        src: url("fonts/SFPRODISPLAYMEDIUM.OTF");
+      }
+      .displayBold {
+        font-family: "SFPRODISPLAYBOLD", sans-serif;
+      }
+      .displayMedium {
+        font-family: "SFPRODISPLAYMEDIUM", sans-serif;
+      }
+      #routePanel {
+        position: fixed;
+        top: 2vw;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 100;
+        /* allargato rispetto al default per contenere tutto l'hud */
+        width: 72vw;
+        min-width: 320px;
+        /* alzato il max-width per mantenere proporzioni su piselli grandi */
+        max-width: 1300px;
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        justify-content: center;
+        padding: 0.7vw 1vw;
+        border-radius: 0.5vw;
+        background-color: rgba(14, 14, 14, 0.85);
+        border: 0.3vw solid #0E0E0E;
+        gap: 2vw;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app" class="w-full h-full flex justify-center items-center">
+      <div v-if="isRouteVisible" id="routePanel">
+        <!-- faccina stato del cazzo di veicolo -->
+        <div class="flex flex-col items-center justify-center mr-2">
+          <span class="text-[.65vw] text-[#D2DDE3] font-[600] displayMedium">STATO VEICOLO:</span>
+          <img :src="vehicleHealthIcon" :alt="vehicleHealthStatus" style="width:2vw;height:2vw;margin-top:0.25vw;" />
+          <!-- <span class="text-[.8vw] text-[#D2DDE3]">{{ vehicleHealthText }}</span> -->
+          <span v-if="vehiclePenaltyText" class="text-[.8vw] text-[#F25B3B]">{{ vehiclePenaltyText }}</span>
+        </div>
+
+        <!-- fermate rimanenti -->
+        <div class="flex flex-col items-center justify-center mx-2">
+          <span class="text-[#D2DDE3] text-[.85vw] font-[600] displayBold">FERMATE:</span>
+          <span class="text-[#D2DDE3] text-[1.05vw] font-bold displayBold mt-1 text-center">
+            {{ activeMission.currentStop }}/{{ activeMission.totalStops }}
+          </span>
+        </div>
+
+        <!-- tempo -->
+        <div class="flex flex-col items-center justify-center mx-2">
+          <span class="text-[.8vw] font-bold displayBold" :style="{color: timeColor}">
+            TEMPO: {{ timeLeft }}s
+          </span>
+          <div class="w-[5vw] h-[.6vw] bg-[#d2dde31a] rounded-[.2vw] overflow-hidden mt-1">
+            <div class="h-full bg-[#A1E91A]" :style="{ width: timePercent + '%' }"></div>
+          </div>
+        </div>
+
+        <!-- prossima fermata (l'inferno) -->
+        <div class="flex flex-col items-center justify-center mx-2">
+          <span class="text-[#D2DDE3] text-[.85vw] font-[700] displayBold">PROSSIMA FERMATA:</span>
+          <span class="text-[#FF7A18] text-[.75vw] font-medium displayMedium mt-1">
+            {{ activeMission.nextStop }}
+          </span>
+        </div>
+
+        <!-- passeggeri (terroristi a bordo): -->
+        <div class="flex flex-col items-center justify-center mx-2">
+          <span class="text-[#D2DDE3] text-[.85vw] font-[700] displayBold">PASSEGGERI:</span>
+          <span class="text-[#D2DDE3] text-[1.05vw] font-medium displayMedium mt-1">
+            {{ activeMission.passengers }}/{{ activeMission.maxPassengers }}
+          </span>
+        </div>
+      </div>
+
+      <div
+        v-if="isUIVisible"
+        class="w-[62.0417vw] h-[37.6042vw] flex flex-col gap-[.6771vw] px-[.7292vw] py-[.7292vw] rounded-[.3125vw] border-[.3125vw] border-[#0E0E0E] bg"
+      >
+        <div class="w-full h-[4.4792vw] flex flex-col gap-[.625vw]">
+          <div class="w-full h-[2.2917vw] flex justify-between items-center">
+            <div class="flex gap-[.5208vw] items-center">
+              <div
+                class="w-[2.2917vw] h-[2.2917vw] rounded-[.5208vw] border-[.0521vw] border-[#A1E91A] bg-cover bg-no-repeat"
+                :style="playerData.mugshot ? 'background-image: url(https://nui-img/'+playerData.mugshot+'/'+playerData.mugshot+')' : 'background-image: url(img/user.png)'"
+              ></div>
+                <div class="flex flex-col gap-[.1083vw]">
+                  <div class="text-[#A1E91A] text-[.8333vw] font-[700] displayBold">
+                    <p>{{ playerData.name }}</p>
+                  </div>
+                  <div class="flex gap-[.5208vw] items-center">
+                  <div
+                    class="px-[.5208vw] h-[.7292vw] rounded-[.1042vw] bg-[#A1E91A] flex justify-center items-center"
+                  >
+                    <p
+                      class="text-[#0E0E0E] text-[.625vw] font-[500] displayMedium"
+                    >
+                      {{ getLang('level') }} {{ playerData.level }}
+                    </p>
+                  </div>
+                  <div class="flex gap-[.1042vw] items-center">
+                    <div
+                      v-for="i in 10"
+                      :key="i"
+                      class="w-[.3125vw] h-[.7292vw]"
+                      :class="i <= xpPercentage / 10 ? 'bg-[#A1E91A]' : 'bg-[#a1e91a33]'"
+                      class="rounded-[.0521vw]"
+                    ></div>
+                  </div>
+                  <div
+                    class="text-[#A1E91A] text-[.625vw] font-[500] displayMedium"
+                  >
+                    <p>
+                      {{ getLang('xp') }} {{ playerData.xp }}/{{
+                      playerData.nextLevelXp }}
+                    </p>
+                  </div>
+                  <div
+                    class="px-[.5208vw] h-[.7292vw] rounded-[.1042vw] bg-[#A1E91A] flex justify-center items-center"
+                  >
+                    <p
+                      class="text-[#0E0E0E] text-[.625vw] font-[500] displayMedium"
+                    >
+                      {{ getLang('level') }} {{ playerData.level + 1 }}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="group">
+              <div
+                class="w-[1.7708vw] h-[1.7708vw] rounded-[.3125vw] flex justify-center items-center cursor-pointer duration-300 bg-[#d2dde31a] group-hover:bg-[#a1e91a1a]"
+                @click="hideUI"
+              >
+                <div
+                  class="text-[.9292vw] text-[#D2DDE3] duration-300 group-hover:text-[#A1E91A] group-hover:rotate-[180deg]"
+                >
+                  <i class="fa-solid fa-xmark"></i>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="flex gap-[.5208vw] items-center">
+            <div class="flex gap-[.5208vw] items-center">
+              <div class="group">
+                <div
+                  class="w-[17.2938vw] h-[1.5625vw] flex items-center justify-center bg-[#d2dde31a] rounded-[.2083vw] cursor-pointer duration-300 group-hover:bg-[#A1E91A]"
+                >
+                  <div class="flex gap-[.5208vw] items-center">
+                    <div
+                      class="w-[.9375vw] h-[.9375vw] bg-no-repeat bg-cover bg-[url(img/setting.svg)] group-hover:bg-[url(img/setting-one.svg)]"
+                    ></div>
+                    <div
+                      class="text-[#D2DDE3] text-[.7292vw] font-[700] displayBold group-hover:text-[#0E0E0E]"
+                    >
+                      <p>{{ getLang('bus_job') }}</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div
+              class="w-[42.5521vw] h-[1.5625vw] px-[.5208vw] py-[.1125vw] border-[.0521vw] flex items-center border-[#d2dde333] rounded-[.2083vw] bg-[#d2dde31a]"
+            >
+              <div class="flex gap-[.5208vw] items-center w-full">
+                <div class="text-[.7375vw] text-[#D2DDE3] cursor-pointer">
+                  <i class="fa-solid fa-magnifying-glass"></i>
+                </div>
+                <input
+                  type="text"
+                  :placeholder="getLang('search_mission')"
+                  v-model="searchQuery"
+                  class="w-[38vw] h-[1.5625vw] text-[.7292vw] text-[#D2DDE3]"
+                />
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width=".8333vw"
+                  height=".625vw"
+                  viewBox="0 0 16 12"
+                  fill="none"
+                  @click="searchQuery = ''"
+                >
+                  <path
+                    fill-rule="evenodd"
+                    clip-rule="evenodd"
+                    d="M4.6249 0.375C4.53919 0.374941 4.45459 0.394472 4.37757 0.432103C4.30056 0.469733 4.23316 0.524468 4.18053 0.592125L0.243027 5.65462C0.166215 5.75337 0.124512 5.8749 0.124512 6C0.124512 6.1251 0.166215 6.24663 0.243027 6.34538L4.18053 11.4079C4.23316 11.4755 4.30056 11.5303 4.37757 11.5679C4.45459 11.6055 4.53919 11.6251 4.6249 11.625H15.3124C15.4616 11.625 15.6047 11.5657 15.7102 11.4602C15.8156 11.3548 15.8749 11.2117 15.8749 11.0625V0.9375C15.8749 0.788316 15.8156 0.645242 15.7102 0.539753C15.6047 0.434263 15.4616 0.375 15.3124 0.375H4.6249ZM6.47665 4.14825L8.32953 6L6.47665 7.85175L7.27315 8.64825L9.1249 6.79537L10.9767 8.64825L11.7732 7.85175L9.92028 6L11.7732 4.14825L10.9778 3.35175L9.1249 5.20463L7.27315 3.35175L6.47665 4.14825Z"
+                    fill="#D2DDE3"
+                  />
+                </svg>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div
+          class="w-[59.9417vw] h-[32.5vw] flex flex-wrap overflow-y-auto gap-[.2208vw]"
+        >
+          <div
+            v-for="mission in filteredMissions"
+            :key="mission.id"
+            :class="[
+                        'w-[14.7396vw] h-[14.3229vw] rounded-[.2083vw] px-[.3125vw] py-[.3125vw] flex flex-col gap-[.7292vw] border-[.0521vw] relative',
+                        mission.locked ? 'border-[#333333] bg-[#1a1a1a]' : 'border-[#d2dde333] bg-[#d2dde30d] cursor-pointer hover:bg-[#a1e91a1a] hover:border-[#A1E91A] duration-300'
+                    ]"
+          >
+            <template v-if="!mission.locked">
+              <div
+                class="w-full h-[7.7083vw] relative bg-cover bg-no-repeat bg-[url(img/lvl-img.png)]"
+              >
+                <div
+                  class="absolute right-[.4167vw] top-[.4167vw] px-[1.0417vw] py-[.0417vw] rounded-[.1042vw] bg-[#0e0e0eb3]"
+                >
+                  <div
+                    class="text-[#D2DDE3] text-[.625vw] font-[500] displayMedium"
+                  >
+                    <p>
+                      {{ getLang('mission_level_required', mission.minLevel) }}
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div class="w-full flex justify-between items-center">
+                <div
+                  class="text-[#D2DDE3] text-[.8333vw] font-[500] displayMedium"
+                >
+                  <p>{{ mission.name }}</p>
+                </div>
+                <div
+                  class="w-[3.5938vw] h-[1.0938vw] flex justify-center items-center rounded-[.2083vw]"
+                  :style="{backgroundColor: getDifficultyColor(mission.difficulty) + '1a'}"
+                >
+                  <div
+                    class="text-[.7292vw] font-[500] displayMedium"
+                    :style="{color: getDifficultyColor(mission.difficulty)}"
+                  >
+                    <p>{{ getDifficultyText(mission.difficulty) }}</p>
+                  </div>
+                </div>
+              </div>
+              <div class="w-full flex justify-between items-center">
+                <div
+                  class="text-[#D2DDE3] text-[.8333vw] font-[500] displayMedium"
+                >
+                  <p>{{ getLang('mission_reward') }}</p>
+                </div>
+                <div
+                  class="text-[#D2DDE3] text-[.8333vw] font-[500] displayMedium"
+                >
+                  <p>{{ formatMoney(mission.payment) }}</p>
+                </div>
+              </div>
+              <div class="group">
+                <div
+                  class="w-full h-[1.5104vw] flex gap-[.5208vw] items-center justify-center rounded-[.2083vw] bg-[#d2dde31a] cursor-pointer duration-300 group-hover:bg-[#A1E91A]"
+                  @click="acceptMission(mission)"
+                >
+                  <div
+                    class="text-[#D2DDE3] text-[.7292vw] font-[500] displayMedium duration-300 group-hover:text-[#0E0E0E]"
+                  >
+                    <p>{{ getLang('accept_mission') }}</p>
+                  </div>
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width=".8854vw"
+                    height=".8854vw"
+                    viewBox="0 0 17 17"
+                    class="group-hover:fill-[#0E0E0E] duration-300"
+                    fill="#D2DDE3"
+                  >
+                    <path
+                      fill-rule="evenodd"
+                      clip-rule="evenodd"
+                      d="M1 8.5C1 6.51088 1.79018 4.60322 3.1967 3.1967C4.60322 1.79018 6.51088 1 8.5 1C10.4891 1 12.3968 1.79018 13.8033 3.1967C15.2098 4.60322 16 6.51088 16 8.5C16 10.4891 15.2098 12.3968 13.8033 13.8033C12.3968 15.2098 10.4891 16 8.5 16C6.51088 16 4.60322 15.2098 3.1967 13.8033C1.79018 12.3968 1 10.4891 1 8.5ZM8.072 11.71L12.39 6.312L11.61 5.688L7.928 10.289L5.32 8.116L4.68 8.884L8.072 11.71Z"
+                    />
+                  </svg>
+                </div>
+              </div>
+            </template>
+
+            <template v-else>
+              <div
+                class="w-full h-[7.7083vw] relative bg-cover bg-no-repeat bg-[url(img/lvl-img.png)] opacity-40"
+              ></div>
+              <div class="w-full flex justify-between items-center opacity-40">
+                <div
+                  class="text-gray-400 text-[.8333vw] font-[500] displayMedium"
+                >
+                  <p>{{ mission.name }}</p>
+                </div>
+                <div
+                  class="w-[3.5938vw] h-[1.0938vw] flex justify-center items-center rounded-[.2083vw] bg-gray-700/20"
+                >
+                  <div
+                    class="text-[.7292vw] font-[500] displayMedium text-gray-400"
+                  >
+                    <p>{{ getDifficultyText(mission.difficulty) }}</p>
+                  </div>
+                </div>
+              </div>
+              <div
+                class="absolute inset-0 flex flex-col items-center justify-center backdrop-blur-[2px] bg-black/60"
+              >
+                <div class="text-white/90 text-[1.5vw] mb-[0.5vw]">
+                  <i class="fa-solid fa-lock"></i>
+                </div>
+                <div
+                  class="text-white/90 text-[0.8vw] font-[500] displayMedium mt-[0.3vw]"
+                >
+                  <p>{{ getLang('mission_locked', mission.minLevel) }}</p>
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script src="js/app.js"></script>
+  </body>
+</html>
