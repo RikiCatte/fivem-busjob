@@ -31,8 +31,8 @@ local function RecalculateTimeBetweenStops(fromIndex, toIndex)
     local currStop = Config.Stops[BusJob.route][fromIndex]
     local nextStop = Config.Stops[BusJob.route][toIndex]
     if not currStop or not nextStop then return end
-    local currVec = vector3(currStop.coords.x, currStop.coords.y, currStop.coords.z)
-    local nextVec = vector3(nextStop.coords.x, nextStop.coords.y, nextStop.coords.z)
+    local currVec = GetStopWorldCoords(currStop)
+    local nextVec = GetStopWorldCoords(nextStop)
     local dist = #(currVec - nextVec)
     local avgSpeed = 5 
     local bonus = 20
@@ -106,13 +106,13 @@ Citizen.CreateThread(function()
                 if lib and lib.notify then
                     lib.notify({
                         title = 'Missione fallita',
-                        description = 'Il veicolo Ã¨ troppo danneggiato.',
+                        description = 'Il veicolo è troppo danneggiato.',
                         type = 'warning',
                         duration = 6000
                     })
                 
                 else
-                    Framework.Notify('Missione fallita! Il veicolo Ã¨ troppo danneggiato.')
+                    Framework.Notify('Missione fallita! Il veicolo è troppo danneggiato.')
                 end
                 CleanupMission()
                 SendNUIMessage({ type = "hideRouteUI" })
@@ -157,6 +157,39 @@ function GetLang(key, ...)
         return string.format(text, table.unpack(args))
     end
     return text
+end
+
+function GetStopWorldCoords(stop)
+    if not stop then return nil end
+    
+    -- se tettoia=true metti offset
+    if stop.tettoia then
+        local off = Config.TettoiaOffset or 5.0
+        return GetOffsetFromCoordAndHeadingInWorldCoords(stop.coords.x, stop.coords.y, stop.coords.z, stop.coords.w, 0.0, off, 0.0)
+    end
+
+    -- se tettoia!=true ma ci sono npcCoords usa quelli
+    if stop.npcCoords and stop.npcCoords.x and stop.npcCoords.y and stop.npcCoords.z then
+        return vec3(stop.npcCoords.x, stop.npcCoords.y, stop.npcCoords.z)
+    end
+
+    -- default: usa coords normali
+    return vec3(stop.coords.x, stop.coords.y, stop.coords.z)
+end
+
+function GetStopPedCoords(stop)
+    if not stop then return nil end
+
+    if stop.npcCoords and stop.npcCoords.x and stop.npcCoords.y and stop.npcCoords.z then
+        return vec3(stop.npcCoords.x, stop.npcCoords.y, stop.npcCoords.z)
+    end
+
+    if stop.tettoia then
+        local off = Config.TettoiaPedOffset or 0.6
+        return GetOffsetFromCoordAndHeadingInWorldCoords(stop.coords.x, stop.coords.y, stop.coords.z, stop.coords.w, 0.0, off, 0.0)
+    end
+
+    return vec3(stop.coords.x, stop.coords.y, stop.coords.z)
 end
 
 RegisterCommand('busui', function()
@@ -258,7 +291,7 @@ Citizen.CreateThread(function()
 
         local playerPed = PlayerPedId()
         local playerCoords = GetEntityCoords(playerPed)
-        local npcCoords = vector3(Config.NPCLocation.x, Config.NPCLocation.y, Config.NPCLocation.z)
+        local npcCoords = vec3(Config.NPCLocation.x, Config.NPCLocation.y, Config.NPCLocation.z)
         local distance = #(playerCoords - npcCoords)
 
         -- if distance < 3.0 and not BusJob.active then
@@ -327,7 +360,7 @@ Citizen.CreateThread(function()
 
                         if nextStopIndex <= BusJob.totalStops then
                             local nextStop = Config.Stops[BusJob.route][nextStopIndex]
-                            local stopCoords = vec3(nextStop.coords.x, nextStop.coords.y, nextStop.coords.z)
+                            local stopCoords = GetStopWorldCoords(nextStop)
                             local distanceToStop = #(playerCoords - stopCoords)
 
                             if distanceToStop < 15.0 then
@@ -443,8 +476,8 @@ function StartLoadingPassengers()
             local currStop = Config.Stops[BusJob.route][BusJob.currentStop]
             local nextStop = Config.Stops[BusJob.route][BusJob.currentStop + 1]
             if currStop and nextStop then
-                local currVec = vector3(currStop.coords.x, currStop.coords.y, currStop.coords.z)
-                local nextVec = vector3(nextStop.coords.x, nextStop.coords.y, nextStop.coords.z)
+                local currVec = vec3(currStop.coords.x, currStop.coords.y, currStop.coords.z)
+                local nextVec = vec3(nextStop.coords.x, nextStop.coords.y, nextStop.coords.z)
                 local dist = #(currVec - nextVec)
                 local avgSpeed = 5 -- m/s
                 local bonus = 20 -- secondi di bonus
@@ -527,7 +560,7 @@ function UnloadPassengers()
 
                 Citizen.SetTimeout(4000, function()
                     if DoesEntityExist(ped) then
-                        local randomOffset = vector3(math.random(-5, 5), math.random(-5, 5), 0.0)
+                        local randomOffset = vec3(math.random(-5, 5), math.random(-5, 5), 0.0)
 
                         local destination = GetEntityCoords(ped) + randomOffset
                         ClearPedTasks(ped)
@@ -599,7 +632,7 @@ function UnloadAllPassengers()
 
                 Citizen.SetTimeout(4000, function()
                     if DoesEntityExist(ped) then
-                        local randomOffset = vector3(math.random(-5, 5), math.random(-5, 5), 0.0)
+                        local randomOffset = vec3(math.random(-5, 5), math.random(-5, 5), 0.0)
                         local destination = GetEntityCoords(ped) + randomOffset
                         ClearPedTasks(ped)
                         TaskGoStraightToCoord(ped, destination.x, destination.y, destination.z, 1.0, 5000, GetEntityHeading(ped), 0.5)
@@ -832,8 +865,8 @@ function StartBusMission(missionId)
 
     -- avviamo timer per raggiungere prima fermata (dalla centrale)
     local firstStop = Config.Stops[missionData.stops][1]
-    local depotVec = vector3(missionData.vehicleSpawn.x, missionData.vehicleSpawn.y, missionData.vehicleSpawn.z)
-    local firstVec = vector3(firstStop.coords.x, firstStop.coords.y, firstStop.coords.z)
+    local depotVec = vec3(missionData.vehicleSpawn.x, missionData.vehicleSpawn.y, missionData.vehicleSpawn.z)
+    local firstVec = GetStopWorldCoords(firstStop)
     local dist = #(depotVec - firstVec)
     local avgSpeed = 15 -- m/s
     local bonus = 20 -- secondi di bonus
@@ -901,7 +934,7 @@ function CheckNextStop()
         local nextStop = Config.Stops[BusJob.route][nextStopIndex]
         local playerPed = PlayerPedId()
         local playerCoords = GetEntityCoords(playerPed)
-        local stopCoords = vec3(nextStop.coords.x, nextStop.coords.y, nextStop.coords.z)
+        local stopCoords = GetStopWorldCoords(nextStop)
         local distance = #(playerCoords - stopCoords)
 
         if nextStopIndex >= BusJob.totalStops - 1 then
@@ -1011,14 +1044,8 @@ function CreateWaitingPedsAtStop(stop, stopIndex)
 
     BusJob.waitingPeds = {}
 
-    local stopCoords = nil
-
-    if stop.npcCoords then
-        stopCoords = vector3(stop.npcCoords.x, stop.npcCoords.y, stop.npcCoords.z)
-    else
-        -- stopCoords = stop.coords
-        stopCoords = vec3(stop.coords.x, stop.coords.y, stop.coords.z)
-    end
+    local stopCoords = GetStopWorldCoords(stop)
+    local pedSpawnCoords = GetStopPedCoords(stop)
 
     local pedCount = math.random(2, 7)
 
@@ -1128,9 +1155,10 @@ function CreateWaitingPedsAtStop(stop, stopIndex)
             Citizen.Wait(10)
         end
 
-        local offset = vector3(math.random(-3, 3) * 0.5, math.random(-3, 3) * 0.5, 0.0)
+        local offset = vec3(math.random(-3, 3) * 0.5, math.random(-3, 3) * 0.5, 0.0)
 
-        local ped = CreatePed(4, model, stopCoords.x + offset.x, stopCoords.y + offset.y, stopCoords.z - 1.0,
+        local spawnBase = pedSpawnCoords or stopCoords
+        local ped = CreatePed(4, model, spawnBase.x + offset.x, spawnBase.y + offset.y, spawnBase.z - 1.0,
             math.random(0, 359) * 1.0, true, true)
         SetPedDefaultComponentVariation(ped)
         SetBlockingOfNonTemporaryEvents(ped, true)
@@ -1144,6 +1172,9 @@ function CreateWaitingPedsAtStop(stop, stopIndex)
 
     if pedCount > 0 then
         Framework.Notify(GetLang("stop_waiting", pedCount))
+        if stopCoords then
+            ClearAreaOfVehicles(stopCoords.x, stopCoords.y, stopCoords.z, 20.0, false, false, false, false, false)
+        end
     end
 end
 
@@ -1158,7 +1189,19 @@ function CreateNextStopBlip()
     if BusJob.currentStop < BusJob.totalStops then
         local nextStop = Config.Stops[BusJob.route][BusJob.currentStop + 1]
 
-        local blip = AddBlipForCoord(nextStop.coords.x, nextStop.coords.y, nextStop.coords.z)
+        local blipPos = nil
+        if nextStop.blipCoords then
+            blipPos = nextStop.blipCoords
+        else
+            local sc = GetStopWorldCoords(nextStop)
+            if sc then
+                blipPos = vec3(sc.x, sc.y, sc.z)
+            else
+                blipPos = vec3(nextStop.coords.x, nextStop.coords.y, nextStop.coords.z)
+            end
+        end
+
+        local blip = AddBlipForCoord(blipPos.x, blipPos.y, blipPos.z)
         SetBlipSprite(blip, 480)
         SetBlipDisplay(blip, 4)
         SetBlipScale(blip, 0.75)
@@ -1171,12 +1214,16 @@ function CreateNextStopBlip()
 
         table.insert(BusJob.blips, blip)
 
-        SetNewWaypoint(nextStop.coords.x, nextStop.coords.y)
+        if blipPos then
+            SetNewWaypoint(blipPos.x, blipPos.y)
+        else
+            SetNewWaypoint(nextStop.coords.x, nextStop.coords.y)
+        end
     end
 end
 
 function CompleteMission()
-    -- calcolo penalitÃ 
+    -- calcolo penalità
     local health = BusJob.vehicle and DoesEntityExist(BusJob.vehicle) and GetVehicleEngineHealth(BusJob.vehicle) or 1000
     local finalReward = BusJob.reward
     if health < 900 and health >= 750 then
@@ -1329,7 +1376,8 @@ Citizen.CreateThread(function()
             local nextStopIndex = BusJob.currentStop + 1
             if nextStopIndex <= BusJob.totalStops then
                 local nextStop = Config.Stops[BusJob.route][nextStopIndex]
-                local stopCoords = vec3(nextStop.coords.x, nextStop.coords.y, nextStop.coords.z)
+                local stopCoords = GetStopWorldCoords(nextStop)
+
                 local distance = #(playerCoords - stopCoords)
 
                 if distance < 50.0 then

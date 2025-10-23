@@ -42,6 +42,14 @@ Config.NPCModels = {
     "a_m_y_eastsa_01"
 }
 
+-- Offset da applicare quando una fermata ha `tettoia = true`.
+-- Misura in metri lungo l'asse Y dell'heading della fermata
+Config.TettoiaOffset = 5.0
+
+-- Offset per lo spawn dei ped quando non è presente npcCoords ma la fermata ha tettoia.
+-- Valore più piccolo per mantenere i ped sotto la pensilina.
+Config.TettoiaPedOffset = 0.0
+
 Config.Stops = {
     ['downtown_stops'] = { -- downtown_stops
         {name = "[1] Strawberry Ave", coords = vector4(308.80, -767.40, 29.31, 0.0), npcCoords = vector4(305.25, -765.16, 29.17, 267.40), tettoia = false},
