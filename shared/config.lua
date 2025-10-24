@@ -50,13 +50,18 @@ Config.TettoiaOffset = 5.0
 -- Valore più piccolo per mantenere i ped sotto la pensilina.
 Config.TettoiaPedOffset = 0.0
 
+-- Offset da applicare per il marker / trigger quando la fermata NON ha tettoia
+-- (usato quando esiste `npcCoords` ma `tettoia == false`). Misura in metri lungo
+-- l'asse Y relativo all'heading della fermata. Default: 3.0
+Config.NPCMarkerOffset = 3.0
+
 Config.Stops = {
     ["downtown_stops"] = { -- downtown_stops
-        { name = "[1] Strawberry Ave", coords = vector4(308.80, -767.40, 29.31, 0.0), npcCoords = vector4(305.25, -765.16, 29.17, 267.40), tettoia = false },
-        { name = "[2] San Andreas Ave", coords = vector4(113.59, -785.58, 31.40, 0.0), npcCoords = vector4(115.37, -782.26, 31.40, 162.98), tettoia = false },
-        { name = "[3] Peaceful St", coords = vector4(-243.86, -715.07, 33.45, 0.0), npcCoords = vector4(-246.97, -713.39, 33.54, 265.25), tettoia = false },
-        { name = "[4] San Andreas Ave", coords = vector4(-505.57, -667.47, 33.02, 0.0), npcCoords = vector4(-505.16, -669.88, 33.10, 1.44), tettoia = false },
-        { name = "[5] San Andreas Ave", coords = vector4(228.26, -853.57, 29.92, 0.0), npcCoords = vector4(223.89, -856.82, 30.15, 347.88), tettoia = false },
+        { name = "[1] Strawberry Ave", coords = vector4(308.80, -767.40, 29.31, 270.0), npcCoords = vector4(305.25, -765.16, 29.17, 267.40), tettoia = false },
+        { name = "[2] San Andreas Ave", coords = vector4(113.59, -785.58, 31.40, 180.0), npcCoords = vector4(115.37, -782.26, 31.40, 162.98), tettoia = false },
+        { name = "[3] Peaceful St", coords = vector4(-243.86, -715.07, 33.45, 270.0), npcCoords = vector4(-246.97, -713.39, 33.54, 265.25), tettoia = false },
+        { name = "[4] San Andreas Ave", coords = vector4(-505.57, -667.47, 33.02, 360.0), npcCoords = vector4(-505.16, -669.88, 33.10, 1.44), tettoia = false },
+        { name = "[5] San Andreas Ave", coords = vector4(228.26, -853.57, 29.92, 360.0), npcCoords = vector4(223.89, -856.82, 30.15, 347.88), tettoia = false },
         { name = "[6] Stazione ATAC Roma", coords = vector4(460.96, -603.15, 28.50, 0.0), npcCoords = vector4(471.13, -610.07, 28.50, 355.71), tettoia = false },
     },
     ["town_stops"] = { -- town_stops
@@ -248,7 +253,7 @@ Config.Language = {
     ["level_up"] = "Congratulazioni! Sei salito di livello nel lavoro da autobus. Nuovo livello: %s",
 
     ["stop_approaching"] = "Fermata in avvicinamento, passeggeri in attesa...",
-    ["stop_arrived"] = "Sei arrivato al capolinea! Fermati completamente.",
+    ["stop_arrived"] = "Sei arrivato al capolinea! Parcheggia il bus dove indicato per terminare la corsa.",
     ["stop_forced_unload_pending"] = "Fermata prenotata: attendi che i passeggeri scendano prima di procedere.",
     ["stop_waiting"] = "%s passeggeri in attesa alla fermata. Avvicinati e premi [E] o [H] per farli salire.",
 

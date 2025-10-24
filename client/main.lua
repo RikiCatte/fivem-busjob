@@ -229,6 +229,54 @@ function SpawnWaitingPeds(stop, pedCount)
     return spawned
 end
 
+-- ottieni le coordinate di una fermata, con logica per tettoia e npcCoords
+function GetStopWorldCoords(stop)
+    if not stop then
+        return nil
+    end
+
+    -- se la fermata è il capolinea della route corrente, non applichiamo alcun offset
+    if BusJob and BusJob.route and BusJob.totalStops and Config and Config.Stops and Config.Stops[BusJob.route] and Config.Stops[BusJob.route][BusJob.totalStops] then
+        local lastStop = Config.Stops[BusJob.route][BusJob.totalStops]
+        if lastStop and lastStop.coords and stop.coords and lastStop.coords.x == stop.coords.x and lastStop.coords.y == stop.coords.y and lastStop.coords.z == stop.coords.z then
+            return vec3(stop.coords.x, stop.coords.y, stop.coords.z)
+        end
+    end
+
+    -- se tettoia=true metti offset
+    if stop.tettoia then
+        local off = Config.TettoiaOffset or 5.0
+        return GetOffsetFromCoordAndHeadingInWorldCoords(stop.coords.x, stop.coords.y, stop.coords.z, stop.coords.w, 0.0, off, 0.0)
+    end
+
+    -- se tettoia!=true ma ci sono npcCoords: posiziona marker/triggher con un offset di 3m
+    if stop.npcCoords and stop.npcCoords.x and stop.npcCoords.y and stop.npcCoords.z then
+        local off = Config.NPCMarkerOffset or 3.0
+        return GetOffsetFromCoordAndHeadingInWorldCoords(stop.npcCoords.x, stop.npcCoords.y, stop.npcCoords.z, stop.coords.w, 0.0, off, 0.0)
+    end
+
+    -- default: usa coords normali
+    return vec3(stop.coords.x, stop.coords.y, stop.coords.z)
+end
+
+-- ottieni le coordinate ped di una fermata, con logica per tettoia e npcCoords
+function GetStopPedCoords(stop)
+    if not stop then
+        return nil
+    end
+
+    if stop.npcCoords and stop.npcCoords.x and stop.npcCoords.y and stop.npcCoords.z then
+        return vec3(stop.npcCoords.x, stop.npcCoords.y, stop.npcCoords.z)
+    end
+
+    if stop.tettoia then
+        local off = Config.TettoiaPedOffset or 0.6
+        return GetOffsetFromCoordAndHeadingInWorldCoords(stop.coords.x, stop.coords.y, stop.coords.z, stop.coords.w, 0.0, off, 0.0)
+    end
+
+    return vec3(stop.coords.x, stop.coords.y, stop.coords.z)
+end
+
 Citizen.CreateThread(function()
     local lastHealth = nil
     local healthPenalty = 0
@@ -260,12 +308,12 @@ Citizen.CreateThread(function()
                 if lib and lib.notify then
                     lib.notify({
                         title = "Missione fallita",
-                        description = "Il veicolo Ã¨ troppo danneggiato.",
+                        description = "Il veicolo è troppo danneggiato.",
                         type = "warning",
                         duration = 6000,
                     })
                 else
-                    Framework.Notify("Missione fallita! Il veicolo Ã¨ troppo danneggiato.")
+                    Framework.Notify("Missione fallita! Il veicolo è troppo danneggiato.")
                 end
                 CleanupMission()
                 SendNUIMessage({ type = "hideRouteUI" })
@@ -282,7 +330,7 @@ Citizen.CreateThread(function()
                         duration = 6000,
                     })
                 else
-                    Framework.Notify("Il veicolo ÃƒÂ¨ stato danneggiato! I passeggeri sono meno soddisfatti e il tuo compenso potrebbe essere ridotto.")
+                    Framework.Notify("Il veicolo è stato danneggiato! I passeggeri sono meno soddisfatti e il tuo compenso potrebbe essere ridotto.")
                 end
             end
             lastHealth = health
@@ -310,43 +358,6 @@ function GetLang(key, ...)
         return string.format(text, table.unpack(args))
     end
     return text
-end
-
-function GetStopWorldCoords(stop)
-    if not stop then
-        return nil
-    end
-
-    -- se tettoia=true metti offset
-    if stop.tettoia then
-        local off = Config.TettoiaOffset or 5.0
-        return GetOffsetFromCoordAndHeadingInWorldCoords(stop.coords.x, stop.coords.y, stop.coords.z, stop.coords.w, 0.0, off, 0.0)
-    end
-
-    -- se tettoia!=true ma ci sono npcCoords usa quelli
-    if stop.npcCoords and stop.npcCoords.x and stop.npcCoords.y and stop.npcCoords.z then
-        return vec3(stop.npcCoords.x, stop.npcCoords.y, stop.npcCoords.z)
-    end
-
-    -- default: usa coords normali
-    return vec3(stop.coords.x, stop.coords.y, stop.coords.z)
-end
-
-function GetStopPedCoords(stop)
-    if not stop then
-        return nil
-    end
-
-    if stop.npcCoords and stop.npcCoords.x and stop.npcCoords.y and stop.npcCoords.z then
-        return vec3(stop.npcCoords.x, stop.npcCoords.y, stop.npcCoords.z)
-    end
-
-    if stop.tettoia then
-        local off = Config.TettoiaPedOffset or 0.6
-        return GetOffsetFromCoordAndHeadingInWorldCoords(stop.coords.x, stop.coords.y, stop.coords.z, stop.coords.w, 0.0, off, 0.0)
-    end
-
-    return vec3(stop.coords.x, stop.coords.y, stop.coords.z)
 end
 
 RegisterCommand("busui", function()
@@ -1140,15 +1151,14 @@ function CheckNextStop()
                 return
             end
 
-            if nextStopIndex == BusJob.totalStops and distance < 12.0 then
+            if nextStopIndex == BusJob.totalStops and distance < 50.0 then
                 local speed = GetEntitySpeed(BusJob.vehicle)
                 if speed > 0.5 then
                     Framework.Notify(GetLang("stop_arrived"))
                     return
                 end
-                Citizen.SetTimeout(3000, function()
-                    CompleteMission()
-                end)
+                
+                CompleteMission()
                 return
             end
 
