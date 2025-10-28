@@ -59,15 +59,14 @@
       <div v-if="isRouteVisible" id="routePanel">
         <!-- faccina stato del cazzo di veicolo -->
         <div class="flex flex-col items-center justify-center mr-2">
-          <span class="text-[.65vw] text-[#D2DDE3] font-[600] displayMedium">STATO VEICOLO:</span>
+          <span class="text-[.65vw] text-[#D2DDE3] font-[600] displayMedium">{{ getLang("ui_vehicle_state") }}:</span>
           <img :src="vehicleHealthIcon" :alt="vehicleHealthStatus" style="width:2vw;height:2vw;margin-top:0.25vw;" />
-          <!-- <span class="text-[.8vw] text-[#D2DDE3]">{{ vehicleHealthText }}</span> -->
           <span v-if="vehiclePenaltyText" class="text-[.8vw] text-[#F25B3B]">{{ vehiclePenaltyText }}</span>
         </div>
 
         <!-- fermate rimanenti -->
         <div class="flex flex-col items-center justify-center mx-2">
-          <span class="text-[#D2DDE3] text-[.85vw] font-[600] displayBold">FERMATE:</span>
+          <span class="text-[#D2DDE3] text-[.85vw] font-[600] displayBold">{{ getLang("ui_remaining_stops") }}:</span>
           <span class="text-[#D2DDE3] text-[1.05vw] font-bold displayBold mt-1 text-center">
             {{ activeMission.currentStop }}/{{ activeMission.totalStops }}
           </span>
@@ -76,7 +75,7 @@
         <!-- tempo -->
         <div class="flex flex-col items-center justify-center mx-2">
           <span class="text-[.8vw] font-bold displayBold" :style="{color: timeColor}">
-            TEMPO: {{ timeLeft }}s
+            {{ getLang("ui_time_left") }}: {{ timeLeft }}s
           </span>
           <div class="w-[5vw] h-[.6vw] bg-[#d2dde31a] rounded-[.2vw] overflow-hidden mt-1">
             <div class="h-full bg-[#A1E91A]" :style="{ width: timePercent + '%' }"></div>
@@ -85,7 +84,7 @@
 
         <!-- prossima fermata (l'inferno) -->
         <div class="flex flex-col items-center justify-center mx-2">
-          <span class="text-[#D2DDE3] text-[.85vw] font-[700] displayBold">PROSSIMA FERMATA:</span>
+          <span class="text-[#D2DDE3] text-[.85vw] font-[700] displayBold">{{ getLang("ui_next_stop") }}:</span>
           <span class="text-[#FF7A18] text-[.75vw] font-medium displayMedium mt-1">
             {{ activeMission.nextStop }}
           </span>
@@ -93,7 +92,7 @@
 
         <!-- passeggeri (terroristi a bordo): -->
         <div class="flex flex-col items-center justify-center mx-2">
-          <span class="text-[#D2DDE3] text-[.85vw] font-[700] displayBold">PASSEGGERI:</span>
+          <span class="text-[#D2DDE3] text-[.85vw] font-[700] displayBold">{{ getLang("ui_passengers_count") }}:</span>
           <span class="text-[#D2DDE3] text-[1.05vw] font-medium displayMedium mt-1">
             {{ activeMission.passengers }}/{{ activeMission.maxPassengers }}
           </span>
@@ -341,6 +340,7 @@
       </div>
     </div>
 
-    <script src="js/app.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/howler/2.1.1/howler.min.js" type="text/javascript"></script>
+  <script src="js/app.js"></script>
   </body>
 </html>

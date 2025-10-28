@@ -53,6 +53,13 @@ const BusJobApp = {
             if (this.activeMission.maxPassengers === 0) return 0;
             return Math.min(100, (this.activeMission.passengers / this.activeMission.maxPassengers) * 100);
         }
+        ,
+        xpPercentage() {
+            const next = this.playerData && this.playerData.nextLevelXp ? this.playerData.nextLevelXp : 0
+            const xp = this.playerData && this.playerData.xp ? this.playerData.xp : 0
+            if (!next || next <= 0) return 0
+            return Math.max(0, Math.min(100, Math.floor((xp / next) * 100)))
+        }
     },
     methods: {
         getLang(key, ...args) {
@@ -65,6 +72,80 @@ const BusJobApp = {
                 return text.replace(/%s/g, () => args.shift());
             }
             return text;
+        },
+
+        /**
+         * restituisce lo stato del veicolo in base al valore di health
+         * @param {number} value - valore di health del veicolo
+         * (legge le soglie da this.config.VehicleHealthThresholds se presenti, altrimenti usa i default)
+         */
+        getVehicleStateFromHealth(value) {
+            // valori default
+            const defaults = {
+                perfect: 900,
+                good: 750,
+                fair: 500,
+                poor: 200
+            };
+
+            const thresholds = (this.config && this.config.VehicleHealthThresholds) ? this.config.VehicleHealthThresholds : defaults;
+
+            const perfect = (typeof thresholds.perfect === 'number') ? thresholds.perfect : defaults.perfect;
+            const good = (typeof thresholds.good === 'number') ? thresholds.good : defaults.good;
+            const fair = (typeof thresholds.fair === 'number') ? thresholds.fair : defaults.fair;
+            const poor = (typeof thresholds.poor === 'number') ? thresholds.poor : defaults.poor;
+
+            if (value >= perfect) return 'perfect';
+            if (value >= good) return 'good';
+            if (value >= fair) return 'fair';
+            if (value >= poor) return 'poor';
+            return 'fail';
+        },
+
+        /**
+         * Restituisce icon / healthText / penaltyText per uno stato, cercando prima in config.Language
+         * e usando fallback hardcoded se non presenti.
+         * @param {string} state - stato del veicolo 
+         */
+        getVehicleStateInfo(state) {
+            const cfg = this.config || {};
+            const lang = cfg.Language || {};
+
+            const defaults = {
+                perfect: {
+                    icon: 'img/state-perfect.png',
+                    healthText: 'Veicolo perfetto',
+                    penaltyText: ''
+                },
+                good: {
+                    icon: 'img/state-good.png',
+                    healthText: 'Veicolo buono',
+                    penaltyText: '-10% guadagno'
+                },
+                fair: {
+                    icon: 'img/state-fair.png',
+                    healthText: 'Veicolo danneggiato',
+                    penaltyText: '-20% guadagno'
+                },
+                poor: {
+                    icon: 'img/state-poor.png',
+                    healthText: 'Veicolo molto danneggiato',
+                    penaltyText: '-50% guadagno'
+                },
+                fail: {
+                    icon: 'img/state-fail.png',
+                    healthText: 'Veicolo distrutto',
+                    penaltyText: 'Missione fallita'
+                }
+            };
+
+            const keyBase = 'ui_state_' + state;
+
+            return {
+                icon: (lang[keyBase + '_icon'] || defaults[state].icon),
+                healthText: (lang[keyBase + '_healthText'] || defaults[state].healthText),
+                penaltyText: (lang[keyBase + '_penaltyText'] || defaults[state].penaltyText),
+            };
         },
 
         showUI() {
@@ -89,6 +170,31 @@ const BusJobApp = {
         hideRouteUI() {
             this.isRouteVisible = false;
             this.hideUI();
+        },
+        playSound(fileName) {
+            try {
+                if (!fileName) return;
+                
+                if (typeof Howl === 'undefined') {
+                    console.error('[busjob-ui] Howl is not loaded - include howler.min.js in ui.html');
+                    return;
+                }
+
+                this._sounds = this._sounds || {}
+                const srcPath = '../soundsEffects/' + fileName
+
+                if (!this._sounds[srcPath]) {
+                    this._sounds[srcPath] = new Howl({ src: [srcPath], volume: 1.0, loop: false })
+                }
+
+                try {
+                    this._sounds[srcPath].stop()
+                } catch (e) {}
+
+                this._sounds[srcPath].play()
+            } catch (err) {
+                console.error('[busjob-ui] playSound error', err);
+            }
         },
 
         acceptMission(mission) {
@@ -146,32 +252,13 @@ const BusJobApp = {
             if (data.type === 'vehicleHealth') {
                 this.vehicleHealth = data.value;
 
-                if (data.value >= 900) {
-                    this.vehicleHealthStatus = 'perfect';
-                    this.vehicleHealthIcon = 'img/state-perfect.png';
-                    this.vehicleHealthText = 'Veicolo perfetto';
-                    this.vehiclePenaltyText = '';
-                } else if (data.value >= 750) {
-                    this.vehicleHealthStatus = 'good';
-                    this.vehicleHealthIcon = 'img/state-good.png';
-                    this.vehicleHealthText = 'Veicolo buono';
-                    this.vehiclePenaltyText = '-10% guadagno';
-                } else if (data.value >= 500) {
-                    this.vehicleHealthStatus = 'fair';
-                    this.vehicleHealthIcon = 'img/state-fair.png';
-                    this.vehicleHealthText = 'Veicolo danneggiato';
-                    this.vehiclePenaltyText = '-20% guadagno';
-                } else if (data.value >= 200) {
-                    this.vehicleHealthStatus = 'poor';
-                    this.vehicleHealthIcon = 'img/state-poor.png';
-                    this.vehicleHealthText = 'Veicolo molto danneggiato';
-                    this.vehiclePenaltyText = '-50% guadagno';
-                } else {
-                    this.vehicleHealthStatus = 'fail';
-                    this.vehicleHealthIcon = 'img/state-fail.png';
-                    this.vehicleHealthText = 'Veicolo distrutto';
-                    this.vehiclePenaltyText = 'Missione fallita';
-                }
+                const state = this.getVehicleStateFromHealth(data.value);
+                this.vehicleHealthStatus = state;
+
+                const info = this.getVehicleStateInfo(state);
+                this.vehicleHealthIcon = info.icon;
+                this.vehicleHealthText = info.healthText;
+                this.vehiclePenaltyText = info.penaltyText;
             }
 
             if (data.type === 'openUI') {
@@ -191,6 +278,8 @@ const BusJobApp = {
                 this.isRouteVisible = true;
             } else if (data.type === 'hideRouteUI') {
                 this.hideRouteUI();
+            } else if (data.type === 'playSound') {
+                this.playSound(data.fileName);
             }
         });
 

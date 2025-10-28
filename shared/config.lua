@@ -2,6 +2,7 @@ Config = {}
 
 Config.NPCLocation = vector4(454.7128, -598.3600, 28.5636, 232.3767)
 Config.NPCModel = "s_m_m_gentransport"
+Config.NPC_OXTARGET_LABEL = "Lavora per l'ATAC"
 
 Config.MaxLevel = 10
 Config.LevelXP = {
@@ -22,6 +23,14 @@ Config.VehicleMaxPassengers = {
     ["tourbus"] = 9,
     ["coach"] = 9,
     ["dailymbgilo"] = 7,
+}
+
+-- Soglie per lo stato del veicolo (valori inclusivi: >= value -> stato)
+Config.VehicleHealthThresholds = {
+    perfect = 900,
+    good = 750,
+    fair = 500,
+    poor = 200,
 }
 
 Config.NPCSpawnDistance = 250.0
@@ -182,7 +191,7 @@ Config.Missions = {
         payment = 1500,
         xp = 250,
         stops = "San_Basilio",
-        vehicleModel = "dailymbgilo",
+        vehicleModel = "bus",
         vehicleSpawn = vector4(462.2318, -612.0518, 28.4997, 224.4843),
     },
     {
@@ -239,6 +248,28 @@ Config.Language = {
     ["stops"] = "Fermate",
     ["passengers"] = "Passeggeri",
 
+    ["ui_vehicle_state"] = "STATO VEICOLO",
+    ["ui_remaining_stops"] = "FERMATE",
+    ["ui_time_left"] = "TEMPO",
+    ["ui_next_stop"] = "PROSSIMA FERMATA",
+    ["ui_passengers_count"] = "PASSEGGERI",
+
+    ["ui_state_perfect_icon"] = "../ui/img/state-perfect.png",
+    ["ui_state_perfect_healthText"] = "Veicolo Perfetto",
+    ["ui_state_perfect_penaltyText"] = "",
+    ["ui_state_good_icon"] = "../ui/img/state-good.png",
+    ["ui_state_good_healthText"] = "Veicolo Buono",
+    ["ui_state_good_penaltyText"] = "-10% Ricompensa",
+    ["ui_state_fair_icon"] = "../ui/img/state-fair.png",
+    ["ui_state_fair_healthText"] = "Veicolo Danneggiato",
+    ["ui_state_fair_penaltyText"] = "-20% Ricompensa",
+    ["ui_state_poor_icon"] = "../ui/img/state-poor.png",
+    ["ui_state_poor_healthText"] = "Veicolo Molto Danneggiato",
+    ["ui_state_poor_penaltyText"] = "-50% Ricompensa",
+    ["ui_state_fail_icon"] = "../ui/img/state-fail.png",
+    ["ui_state_fail_healthText"] = "Veicolo Distrutto",
+    ["ui_state_fail_penaltyText"] = "Missione Fallita",
+
     ["difficulty_easy"] = "Facile",
     ["difficulty_medium"] = "Medio",
     ["difficulty_hard"] = "Difficile",
@@ -248,32 +279,76 @@ Config.Language = {
     ["mission_level_required"] = "Livello %s+",
     ["mission_reward"] = "Ricompensa",
 
-    ["mission_started"] = "Missione iniziata. Vai alla prima fermata.",
-    ["mission_cancelled"] = "Missione annullata! Sei rimasto lontano dal bus troppo a lungo.",
+    ["mission_started_title"] = "Missione Iniziata",
+    ["mission_started_description"] = "Vai alla prima fermata.",
+    ["mission_started_soundEffect"] = "",
+
+    ["mission_cancelled_title"] = "Missione Annullata",
+    ["mission_cancelled_description"] = "Sei rimasto lontano dal bus troppo a lungo.",
+    ["mission_cancelled_soundEffect"] = "",
+
     ["level_up"] = "Congratulazioni! Sei salito di livello nel lavoro da autobus. Nuovo livello: %s",
 
     ["stop_approaching"] = "Fermata in avvicinamento, passeggeri in attesa...",
-    ["stop_arrived"] = "Sei arrivato al capolinea! Parcheggia il bus dove indicato per terminare la corsa.",
+
+    ["stop_arrived_title"] = "Sei arrivato al capolinea!",
+    ["stop_arrived_description"] = "Parcheggia il bus dove indicato e attendi.",
+    ["stop_arrived_soundEffect"] = "",
+
     ["stop_forced_unload_pending"] = "Fermata prenotata: attendi che i passeggeri scendano prima di procedere.",
     ["stop_waiting"] = "%s passeggeri in attesa alla fermata. Avvicinati e premi [E] o [H] per farli salire.",
 
     ["bus_full"] = "Bus pieno! I passeggeri scenderanno alla prossima fermata...",
     ["bus_full_move"] = "Bus pieno! Procedi alla prossima fermata per far scendere i passeggeri.",
-    ["passenger_unloading"] = "Passeggeri in discesa...",
+
+    ["passenger_unloading_title"] = "Scaricamento Passeggeri",
+    ["passenger_unloading_description"] = "Rimani fermo e aspetta.",
+    ["passenger_unloading_soundEffect"] = "",
+
     ["passenger_loading"] = "Passeggeri in salita...",
-    ["passenger_startloading"] = "far salire i passeggeri",
+    ["passenger_startloading"] = "Premi [E] o [H] per far salire i passeggeri",
     ["passenger_unloaded"] = "Passeggero sceso. Rimasti: %s",
     ["passengers_unloaded"] = "%s passeggeri scesi. Passeggeri rimanenti: %s",
 
     ["enter_bus"] = "Devi salire sul bus!",
-    ["stop_bus"] = "Fermati completamente per caricare/scaricare i passeggeri!",
+
+    ["stop_bus_title"] = "Carica/scarica i passeggeri",
+    ["stop_bus_description"] = "Fermati completamente per caricare/scaricare i passeggeri!",
+    ["stop_bus_soundEffect"] = "",
+
     ["bus_moving"] = "Il bus è in movimento! Fermati alla fermata per scaricare i passeggeri.",
-    ["return_to_bus"] = "Torna al bus! La missione verrà annullata se non torni entro 30 secondi.",
+
+    ["return_to_bus_title"] = "Torna al bus",
+    ["return_to_bus_description"] = "La missione verrà annullata se non torni entro 30 secondi.",
+    ["return_to_bus_soundEffect"] = "",
 
     ["parking_stop"] = "FERMATA PARCHEGGIO",
-    ["heading_to_parking"] = "Tutti i passeggeri sono scesi! Procedi al capolinea e parcheggia il bus.",
+
+    ["heading_to_parking_title"] = "Torna al deposito",
+    ["heading_to_parking_description"] = "Tutti i passeggeri sono scesi! Procedi al capolinea e parcheggia il bus.",
+    ["heading_to_parking_soundEffect"] = "",
 
     ["stop_action_text"] = "Carica/Scarica Passeggeri",
     ["stop_vehicle_text"] = "Rallenta e fermati alla fermata",
     ["last_stop_text"] = "Ultima Fermata - Parcheggia",
+
+    ["MF_time_expired_title"] = "Missione Fallita",
+    ["MF_time_expired_description"] = "Hai impiegato troppo tempo tra le fermate.",
+    ["MF_time_expired_soundEffect"] = "",
+
+    ["MF_bus_damaged_title"] = "Missione Fallita",
+    ["MF_bus_damaged_description"] = "Il bus è stato danneggiato oltre il limite consentito.",
+    ["MF_bus_damaged_soundEffect"] = "",
+
+    ["bus_damaged_title"] = "Veicolo danneggiato",
+    ["bus_damaged_description"] = "I passeggeri sono meno soddisfatti e il tuo compenso potrebbe essere ridotto.",
+    ["bus_damaged_soundEffect"] = "",
+
+    ["booked_stop_scheduled_title"] = "Fermata Prenotata",
+    ["booked_stop_scheduled_description"] = "Uno o più passeggeri scenderanno alla prossima fermata.",
+    ["booked_stop_scheduled_soundEffect"] = "campanello_bus.mp3",
+
+    ["performing_booked_stop_title"] = "Rimani fermo",
+    ["performing_booked_stop_description"] = "I passeggeri che hanno prenotato la fermata stanno scendendo",
+    ["performing_booked_stop_soundEffect"] = "",
 }

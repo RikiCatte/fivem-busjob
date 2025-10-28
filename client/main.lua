@@ -28,19 +28,151 @@ local BusJob = {
     lastUnloadTime = 0,
 }
 
-local function RecalculateTimeBetweenStops(fromIndex, toIndex)
-    local currStop = Config.Stops[BusJob.route][fromIndex]
-    local nextStop = Config.Stops[BusJob.route][toIndex]
+-- helper: calcola il tempo tra due fermate e aggiorna BusJob.stopTimeMax/Left
+local function RecalculateTimeBetweenStops(fromIndex, toIndex, avgSpeed, bonus)
+    local currStop = Config.Stops[BusJob.route] and Config.Stops[BusJob.route][fromIndex]
+    local nextStop = Config.Stops[BusJob.route] and Config.Stops[BusJob.route][toIndex]
+
     if not currStop or not nextStop then
         return
     end
+
     local currVec = GetStopWorldCoords(currStop)
     local nextVec = GetStopWorldCoords(nextStop)
+    if not currVec or not nextVec then
+        return
+    end
+
     local dist = #(currVec - nextVec)
-    local avgSpeed = 5
-    local bonus = 20
+    avgSpeed = avgSpeed or 5
+    bonus = bonus or 20
     BusJob.stopTimeMax = math.floor(dist / avgSpeed + bonus)
     BusJob.stopTimeLeft = BusJob.stopTimeMax
+end
+
+-- helper: calcola il tempo tra due coordinate (es. deposito -> prima fermata)
+local function RecalculateTimeBetweenCoords(fromVec, toVec, avgSpeed, bonus)
+    if not fromVec or not toVec then
+        return
+    end
+    local dist = #(fromVec - toVec)
+    avgSpeed = avgSpeed or 5
+    bonus = bonus or 20
+    BusJob.stopTimeMax = math.floor(dist / avgSpeed + bonus)
+    BusJob.stopTimeLeft = BusJob.stopTimeMax
+end
+
+-- helper: controlla che nella tabella lingua esista una stringa non vuota per la chiave
+local function hasNonEmptyTranslation(key)
+    local lang = Config and Config.Language
+    local v = lang and lang[key]
+    return type(v) == "string" and v ~= ""
+end
+
+-- mostra una notifica con titolo/descrizione opzionali, tipo, durata e suono opzionale (non legato a lib.notify)
+local function NotifyWithOptionalSound(params)
+    if not params then
+        return
+    end
+
+    local title = params.title or ""
+    local desc = params.desc or ""
+    local ntype = params.ntype or "inform"
+    local duration = params.duration or 6000
+    local audioFile = params.fileName
+
+    if ntype ~= "inform" and ntype ~= "error" and ntype ~= "success" and ntype ~= "warning" then
+        ntype = "inform"
+    end
+
+    if lib and lib.notify then
+        lib.notify({
+            title = title ~= "" and title or nil,
+            description = desc ~= "" and desc or nil,
+            type = ntype,
+            duration = duration,
+        })
+
+        if audioFile and type(audioFile) == "string" and audioFile ~= "" then
+            SendNUIMessage({ type = "playSound", fileName = audioFile })
+        end
+        return
+    end
+
+    if title ~= "" and desc ~= "" then
+        Framework.Notify(("%s: %s"):format(title, desc))
+    elseif desc ~= "" then
+        Framework.Notify(desc)
+    elseif title ~= "" then
+        Framework.Notify(title)
+    end
+end
+
+-- Helper: mostra notifiche basate su chiavi di lingua (riduce ripetizione)
+local function PlayLangNotify(titleKey, descKey, soundKeyConfigKey, ntype, duration)
+    if not titleKey or not descKey then
+        return
+    end
+    if hasNonEmptyTranslation(titleKey) and hasNonEmptyTranslation(descKey) then
+        local title = GetLang(titleKey)
+        local desc = GetLang(descKey)
+        local soundKey = (Config and Config.Language) and Config.Language[soundKeyConfigKey] or ""
+        local params = {
+            title = title,
+            desc = desc,
+            ntype = ntype or "inform",
+            duration = duration or 6000,
+        }
+        if type(soundKey) == "string" and soundKey ~= "" then
+            params.fileName = soundKey
+        end
+        NotifyWithOptionalSound(params)
+    end
+end
+
+-- Helper: resetta lo stato BusJob
+local function ResetBusJob()
+    return {
+        active = false,
+        missionId = nil,
+        missionName = nil,
+        vehicle = nil,
+        route = nil,
+        currentStop = 0,
+        totalStops = 0,
+        passengers = 0,
+        maxPassengers = 0,
+        blips = {},
+        checkpoints = {},
+        reward = 0,
+        xp = 0,
+        waitingPeds = {},
+        loadingPeds = false,
+        activePeds = {},
+        exitTime = 0,
+        exitWarning = false,
+        lastUnloadTime = 0,
+        stopTimerActive = false,
+        timerThreadRunning = false,
+        stopTimeMax = nil,
+        stopTimeLeft = nil,
+    }
+end
+
+local function SafeDeleteEntity(ent)
+    if ent and DoesEntityExist(ent) then
+        SetEntityAsMissionEntity(ent, true, true)
+        DeleteEntity(ent)
+    end
+end
+
+local function ClearWaitingPeds()
+    for _, ped in ipairs(BusJob.waitingPeds) do
+        if DoesEntityExist(ped) then
+            SafeDeleteEntity(ped)
+        end
+    end
+    BusJob.waitingPeds = {}
 end
 
 local function StartOrResumeStopTimer()
@@ -62,16 +194,7 @@ local function StartOrResumeStopTimer()
             })
             if BusJob.stopTimeLeft <= 0 then
                 BusJob.stopTimerActive = false
-                if lib and lib.notify then
-                    lib.notify({
-                        title = "Missione fallita",
-                        description = "Hai impiegato troppo tempo tra le fermate.",
-                        type = "warning",
-                        duration = 6000,
-                    })
-                else
-                    Framework.Notify("Missione fallita! Hai impiegato troppo tempo tra le fermate.")
-                end
+                PlayLangNotify("MF_time_expired_title", "MF_time_expired_description", "MF_time_expired_soundEffect", "warning", 6000)
                 SendNUIMessage({ type = "hideRouteUI" })
                 CleanupMission()
                 BusJob.active = false
@@ -90,11 +213,9 @@ function ForceUnloadPeds(toUnload)
 
     local vehicle = BusJob.vehicle
     if not vehicle or not DoesEntityExist(vehicle) then
-        print("[ForceUnloadPeds] vehicle not valid")
         return
     end
 
-    print("[ForceUnloadPeds] Starting forced unload: ", toUnload)
     BusJob.lastUnloadTime = GetGameTimer()
     BusJob.loadingPeds = true
     BusJob.stopTimerActive = false
@@ -136,7 +257,6 @@ function ForceUnloadPeds(toUnload)
                         if StartOrResumeStopTimer then
                             StartOrResumeStopTimer()
                         end
-                        print("[ForceUnloadPeds] Completed forced unload")
                     end
                 end)
 
@@ -161,8 +281,6 @@ function ForceUnloadPeds(toUnload)
             if StartOrResumeStopTimer then
                 StartOrResumeStopTimer()
             end
-
-            print("[ForceUnloadPeds] No active peds to unload")
         end
 
         SendNUIMessage({
@@ -277,69 +395,6 @@ function GetStopPedCoords(stop)
     return vec3(stop.coords.x, stop.coords.y, stop.coords.z)
 end
 
-Citizen.CreateThread(function()
-    local lastHealth = nil
-    local healthPenalty = 0
-    while true do
-        Wait(1000)
-        if BusJob.active and BusJob.vehicle and DoesEntityExist(BusJob.vehicle) then
-            local health = GetVehicleEngineHealth(BusJob.vehicle)
-
-            SendNUIMessage({
-                type = "vehicleHealth",
-                value = health,
-            })
-
-            -- logica della penalità
-            if health >= 900 then
-                healthPenalty = 0
-            elseif health >= 750 then
-                healthPenalty = 1
-            elseif health >= 500 then
-                healthPenalty = 2
-            elseif health >= 200 then
-                healthPenalty = 3
-            else
-                healthPenalty = 4
-            end
-
-            -- fallisci missione se salute < 200
-            if healthPenalty == 4 and BusJob.active then
-                if lib and lib.notify then
-                    lib.notify({
-                        title = "Missione fallita",
-                        description = "Il veicolo è troppo danneggiato.",
-                        type = "warning",
-                        duration = 6000,
-                    })
-                else
-                    Framework.Notify("Missione fallita! Il veicolo è troppo danneggiato.")
-                end
-                CleanupMission()
-                SendNUIMessage({ type = "hideRouteUI" })
-                BusJob.active = false
-            end
-
-            -- notifica se veicolo viene danneggiato
-            if lastHealth and health < lastHealth then
-                if lib and lib.notify then
-                    lib.notify({
-                        title = "Veicolo danneggiato",
-                        description = "I passeggeri sono meno soddisfatti e il tuo compenso potrebbe essere ridotto.",
-                        type = "warning",
-                        duration = 6000,
-                    })
-                else
-                    Framework.Notify("Il veicolo è stato danneggiato! I passeggeri sono meno soddisfatti e il tuo compenso potrebbe essere ridotto.")
-                end
-            end
-            lastHealth = health
-        else
-            lastHealth = nil
-        end
-    end
-end)
-
 RegisterNUICallback("closeUI", function(data, cb)
     SetNuiFocus(false, false)
     cb("ok")
@@ -424,142 +479,6 @@ AddEventHandler("onResourceStop", function(resourceName)
     end
 end)
 
-Citizen.CreateThread(function()
-    exports.ox_target:addBoxZone({
-        coords = vec3(Config.NPCLocation.x, Config.NPCLocation.y, Config.NPCLocation.z),
-        size = vec3(1.0, 1.0, 2.0), -- width, length, height
-        rotation = Config.NPCLocation.w,
-        options = { {
-            name = "bus_start",
-            label = "Lavora per l'ATAC",
-            icon = "fa-solid fa-bus",
-            canInteract = function()
-                return not BusJob.active
-            end,
-            onSelect = function()
-                OpenBusJobUI()
-            end,
-        } },
-    })
-
-    local blip = AddBlipForCoord(Config.NPCLocation.x, Config.NPCLocation.y, Config.NPCLocation.z)
-    SetBlipSprite(blip, 513)
-    SetBlipDisplay(blip, 4)
-    SetBlipScale(blip, 0.75)
-    SetBlipColour(blip, 47)
-    SetBlipAsShortRange(blip, true)
-    BeginTextCommandSetBlipName("STRING")
-    AddTextComponentString("ATAC")
-    EndTextCommandSetBlipName(blip)
-end)
-
-Citizen.CreateThread(function()
-    while true do
-        Citizen.Wait(0)
-
-        local playerPed = PlayerPedId()
-        local playerCoords = GetEntityCoords(playerPed)
-        local npcCoords = vec3(Config.NPCLocation.x, Config.NPCLocation.y, Config.NPCLocation.z)
-        local distance = #(playerCoords - npcCoords)
-
-        if BusJob.active and not BusJob.loadingPeds and #BusJob.waitingPeds > 0 then
-            local nextStopIndex = BusJob.currentStop + 1
-            if nextStopIndex <= BusJob.totalStops then
-                local nextStop = Config.Stops[BusJob.route][nextStopIndex]
-                local stopCoords = vec3(nextStop.coords.x, nextStop.coords.y, nextStop.coords.z)
-                local dist = #(playerCoords - stopCoords)
-
-                if dist < 15.0 then
-                    if IsPedInAnyVehicle(playerPed, false) then
-                        local vehicle = GetVehiclePedIsIn(playerPed, false)
-
-                        if vehicle == BusJob.vehicle then
-                            if BusJob.pendingForcedUnload or (BusJob.pendingSpawn and BusJob.pendingSpawn.stop) then
-                                -- quando è in corso uno scarico forzato o programmato, impedisci il caricamento dei negri con (E/H)
-                                -- questo evita di bypassare lo scarico forzato e corrompere le fermate successive
-                                DrawBusHelper(GetLang("stop_forced_unload_pending") or "Stop booked: wait for unload")
-                            else
-                                if not (BusJob.pedsToUnloadNext and BusJob.pedsToUnloadNext > 0) then
-                                    DrawBusHelper("Premi [E] o [H] per " .. GetLang("passenger_startloading"))
-                                end
-
-                                if IsControlJustPressed(0, 38) or IsControlJustPressed(0, 74) then
-                                    if not BusJob.loadingPeds then
-                                        StartLoadingPassengers()
-                                    end
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-        end
-    end
-end)
-
--- loop “stato missione” ogni 3 secondi: UI, bus pieno vicino alla fermata, ecc.
-Citizen.CreateThread(function()
-    while true do
-        Citizen.Wait(3000)
-
-        if BusJob.active then
-            local playerPed = PlayerPedId()
-            local inVehicle = IsPedInVehicle(playerPed, BusJob.vehicle, true)
-
-            if inVehicle then
-                SendNUIMessage({
-                    type = "updateRoute",
-                    data = {
-                        currentStop = BusJob.currentStop,
-                        totalStops = BusJob.totalStops,
-                        nextStop = GetStopName(BusJob.route, BusJob.currentStop + 1),
-                        passengers = BusJob.passengers,
-                        maxPassengers = BusJob.maxPassengers,
-                    },
-                })
-
-                -- bus pieno e fermo: scarico automatico SOLO sull'ultima tratta
-                if BusJob.passengers >= BusJob.maxPassengers and not BusJob.loadingPeds then
-                    local speed = GetEntitySpeed(BusJob.vehicle) or 0.0
-
-                    if speed < 0.5 then
-                        local playerCoords = GetEntityCoords(playerPed)
-                        local nextStopIndex = BusJob.currentStop + 1
-                        local isNearStop = false
-
-                        if nextStopIndex <= BusJob.totalStops then
-                            local nextStop = Config.Stops[BusJob.route][nextStopIndex]
-                            local stopCoords = GetStopWorldCoords(nextStop)
-                            local distanceToStop = #(playerCoords - stopCoords)
-
-                            if distanceToStop < 15.0 then
-                                isNearStop = true
-                            end
-                        end
-
-                        if isNearStop then
-                            local isLastLeg = (nextStopIndex >= BusJob.totalStops - 1)
-
-                            if isLastLeg then
-                                if not BusJob.pendingForcedUnload then
-                                    UnloadPassengers()
-                                else
-                                    print("[Loop] Skip UnloadPassengers: pendingForcedUnload=true")
-                                end
-                            else
-                                print("[Loop] Skip UnloadPassengers: only allowed on last stop leg")
-                            end
-                        end
-                    end
-                end
-            else
-                -- nascondi UI se non in veicolo
-                SendNUIMessage({ type = "hideRouteUI" })
-            end
-        end
-    end
-end)
-
 function StartLoadingPassengers()
     if BusJob.loadingPeds then
         return
@@ -570,7 +489,6 @@ function StartLoadingPassengers()
         BusJob.stopTimerActive = false
         local vehicle = BusJob.vehicle
         FreezeEntityPosition(vehicle, true)
-        print("[StartLoadingPassengers] Bus frizzatto, caricando passeggeri...")
 
         local nextStopIndex = BusJob.currentStop + 1
         local availableSeats = BusJob.maxPassengers - BusJob.passengers
@@ -639,7 +557,6 @@ function StartLoadingPassengers()
         end
 
         FreezeEntityPosition(vehicle, false)
-        print("[StartLoadingPassengers] Bus defrizzato e caricamento passeggeri completato.")
 
         BusJob.loadingPeds = false
         BusJob.pedsToUnloadNext = 0
@@ -649,19 +566,9 @@ function StartLoadingPassengers()
         UpdateNextBlipAndCheckpoint()
 
         if BusJob.currentStop < BusJob.totalStops then
-            local currStop = Config.Stops[BusJob.route][BusJob.currentStop]
-            local nextStop = Config.Stops[BusJob.route][BusJob.currentStop + 1]
-            if currStop and nextStop then
-                local currVec = vec3(currStop.coords.x, currStop.coords.y, currStop.coords.z)
-                local nextVec = vec3(nextStop.coords.x, nextStop.coords.y, nextStop.coords.z)
-                local dist = #(currVec - nextVec)
-                local avgSpeed = 5 -- m/s
-                local bonus = 20 -- secondi di bonus
-                BusJob.stopTimeMax = math.floor(dist / avgSpeed + bonus)
-                BusJob.stopTimeLeft = BusJob.stopTimeMax
-                BusJob.stopTimerActive = true
-                StartOrResumeStopTimer()
-            end
+            RecalculateTimeBetweenStops(BusJob.currentStop, BusJob.currentStop + 1)
+            BusJob.stopTimerActive = true
+            StartOrResumeStopTimer()
         end
 
         SendNUIMessage({
@@ -960,31 +867,8 @@ RegisterCommand("stopATAC", function()
     if BusJob.active then
         Framework.Notify("Missione annullata!")
         CleanupMission()
-        SendNUIMessage({
-            type = "hideRouteUI",
-        })
-
-        BusJob = {
-            active = false,
-            missionId = nil,
-            missionName = nil,
-            vehicle = nil,
-            route = nil,
-            currentStop = 0,
-            totalStops = 0,
-            passengers = 0,
-            maxPassengers = 0,
-            blips = {},
-            checkpoints = {},
-            reward = 0,
-            xp = 0,
-            waitingPeds = {},
-            loadingPeds = false,
-            activePeds = {},
-            exitTime = 0,
-            exitWarning = false,
-            lastUnloadTime = 0,
-        }
+        SendNUIMessage({ type = "hideRouteUI" })
+        BusJob = ResetBusJob()
     end
 end)
 
@@ -1005,27 +889,21 @@ function StartBusMission(missionId)
         return
     end
 
-    BusJob = {
-        active = true,
-        missionId = missionId,
-        missionName = missionData.name,
-        vehicle = nil,
-        route = missionData.stops,
-        currentStop = 0,
-        totalStops = #Config.Stops[missionData.stops],
-        passengers = 0,
-        maxPassengers = Config.VehicleMaxPassengers[missionData.vehicleModel],
-        blips = {},
-        checkpoints = {},
-        reward = missionData.payment,
-        xp = missionData.xp,
-        waitingPeds = {},
-        loadingPeds = false,
-        activePeds = {},
-        exitTime = 0,
-        exitWarning = false,
-        lastUnloadTime = 0,
-    }
+    -- usa ResetBusJob per avere lo stato iniziale canonico e ridurre duplicazioni
+    BusJob = ResetBusJob()
+    BusJob.active = true
+    BusJob.missionId = missionId
+    BusJob.missionName = missionData.name
+    BusJob.vehicle = nil
+    BusJob.route = missionData.stops
+    BusJob.currentStop = 0
+    BusJob.totalStops = #Config.Stops[missionData.stops]
+    BusJob.passengers = 0
+    BusJob.maxPassengers = Config.VehicleMaxPassengers[missionData.vehicleModel]
+    BusJob.blips = {}
+    BusJob.checkpoints = {}
+    BusJob.reward = missionData.payment
+    BusJob.xp = missionData.xp
 
     local vehicleHash = GetHashKey(missionData.vehicleModel)
     RequestModel(vehicleHash)
@@ -1040,18 +918,13 @@ function StartBusMission(missionId)
     -- Framework.GiveVehicleKeys(BusJob.vehicle)
 
     CreateNextStopBlip()
+    PlayLangNotify("mission_started_title", "mission_started_description", "mission_started_soundEffect", "success", 6000)
 
-    Framework.Notify(GetLang("mission_started"))
-
-    -- avviamo timer per raggiungere prima fermata (dalla centrale)
+    -- avvio timer per raggiungere prima fermata (dalla centrale) usando l'helper
     local firstStop = Config.Stops[missionData.stops][1]
     local depotVec = vec3(missionData.vehicleSpawn.x, missionData.vehicleSpawn.y, missionData.vehicleSpawn.z)
     local firstVec = GetStopWorldCoords(firstStop)
-    local dist = #(depotVec - firstVec)
-    local avgSpeed = 15 -- m/s
-    local bonus = 20 -- secondi di bonus
-    BusJob.stopTimeMax = math.floor(dist / avgSpeed + bonus)
-    BusJob.stopTimeLeft = BusJob.stopTimeMax
+    RecalculateTimeBetweenCoords(depotVec, firstVec)
     BusJob.stopTimerActive = true
     StartOrResumeStopTimer()
 
@@ -1067,35 +940,14 @@ function StartBusJobLoop()
             if not IsPedInVehicle(playerPed, BusJob.vehicle, true) and DoesEntityExist(BusJob.vehicle) then
                 if BusJob.exitTime == 0 then
                     BusJob.exitTime = GetGameTimer()
-                    Framework.Notify(GetLang("return_to_bus"))
+                    PlayLangNotify("return_to_bus_title", "return_to_bus_description", "return_to_bus_soundEffect", "warning", 8000)
                     BusJob.exitWarning = true
                 else
                     local timeOut = (GetGameTimer() - BusJob.exitTime) > 30000
                     if timeOut and BusJob.exitWarning then
-                        Framework.Notify(GetLang("mission_cancelled"))
+                        PlayLangNotify("mission_cancelled_title", "mission_cancelled_description", "mission_cancelled_soundEffect", "error", 6000)
                         CleanupMission()
-
-                        BusJob = {
-                            active = false,
-                            missionId = nil,
-                            missionName = nil,
-                            vehicle = nil,
-                            route = nil,
-                            currentStop = 0,
-                            totalStops = 0,
-                            passengers = 0,
-                            maxPassengers = 0,
-                            blips = {},
-                            checkpoints = {},
-                            reward = 0,
-                            xp = 0,
-                            waitingPeds = {},
-                            loadingPeds = false,
-                            activePeds = {},
-                            exitTime = 0,
-                            exitWarning = false,
-                            lastUnloadTime = 0,
-                        }
+                        BusJob = ResetBusJob()
                     end
                 end
             else
@@ -1123,11 +975,11 @@ function CheckNextStop()
             if distance < 12.0 and not BusJob.loadingPeds and BusJob.passengers > 0 then
                 local speed = GetEntitySpeed(BusJob.vehicle)
                 if speed > 0.5 then
-                    Framework.Notify(GetLang("stop_bus"))
+                    PlayLangNotify("stop_bus_title", "stop_bus_description", "stop_bus_soundEffect", "info", 6000)
                     return
                 end
+                PlayLangNotify("passenger_unloading_title", "passenger_unloading_description", "passenger_unloading_soundEffect", "info", 6000)
 
-                Framework.Notify(GetLang("passenger_unloading"))
                 UnloadAllPassengers()
 
                 if nextStopIndex == BusJob.totalStops - 1 then
@@ -1143,7 +995,9 @@ function CheckNextStop()
                             maxPassengers = BusJob.maxPassengers,
                         },
                     })
-                    Framework.Notify(GetLang("heading_to_parking"))
+
+                    PlayLangNotify("heading_to_parking_title", "heading_to_parking_description", "heading_to_parking_soundEffect", "info", 6000)
+
                     RecalculateTimeBetweenStops(BusJob.currentStop, BusJob.currentStop + 1)
                     BusJob.stopTimerActive = true
                     StartOrResumeStopTimer()
@@ -1154,10 +1008,10 @@ function CheckNextStop()
             if nextStopIndex == BusJob.totalStops and distance < 50.0 then
                 local speed = GetEntitySpeed(BusJob.vehicle)
                 if speed > 0.5 then
-                    Framework.Notify(GetLang("stop_arrived"))
+                    PlayLangNotify("stop_arrived_title", "stop_arrived_description", "stop_arrived_soundEffect", "info", 6000)
                     return
                 end
-                
+
                 CompleteMission()
                 return
             end
@@ -1171,13 +1025,11 @@ function CheckNextStop()
                 local pending = BusJob.pendingSpawn
                 if pending and (not pending.spawned or pending.spawned <= 0) then
                     local spawnCount = pending.pedCount or math.random(2, 7)
-                    print("[CheckNextStop] Pre-spawning pending waiting peds: " .. tostring(spawnCount))
                     local spawned = SpawnWaitingPeds(pending.stop, spawnCount)
                     if pending then
                         pending.spawned = spawned or 0
                     end
                 else
-                    print("[CheckNextStop] pendingSpawn already pre-spawned: " .. tostring(pending.spawned))
                 end
             end
         end
@@ -1193,7 +1045,8 @@ function CheckNextStop()
         if distance < 12.0 and not BusJob.loadingPeds then
             local speed = GetEntitySpeed(BusJob.vehicle)
             if speed > 0.5 then
-                Framework.Notify(GetLang("stop_bus"))
+                PlayLangNotify("stop_bus_title", "stop_bus_description", "stop_bus_soundEffect", "info", 6000)
+
                 return
             end
 
@@ -1205,8 +1058,6 @@ function CheckNextStop()
                 local vehDist = stopWorld and #(doorPos - stopWorld) or 9999.0
                 local arrivedThreshold = 10.0
 
-                print(("[CheckNextStop] pendingForcedUnload: vehDist=%.2f (thr=%.1f) speed=%.2f passengers=%d waiting=%d"):format(vehDist, arrivedThreshold, GetEntitySpeed(BusJob.vehicle) or -1.0, BusJob.passengers, #BusJob.waitingPeds))
-
                 if vehDist <= arrivedThreshold then
                     BusJob.pendingForcedUnload = false
 
@@ -1215,39 +1066,25 @@ function CheckNextStop()
                         local spawnCount = pending.spawned
                         if not spawnCount or spawnCount <= 0 then
                             spawnCount = pending.pedCount or math.random(2, 7)
-                            print("[CheckNextStop] Spawning pending waiting peds on arrival: " .. tostring(spawnCount))
                             spawnCount = SpawnWaitingPeds(pending.stop, spawnCount)
-                        else
-                            print("[CheckNextStop] Using pre-spawned waiting peds: " .. tostring(spawnCount))
                         end
                         BusJob.pendingSpawn = nil
 
                         local availableSeatsAfterSpawn = BusJob.maxPassengers - BusJob.passengers
                         local seatsNeeded = math.max(0, (spawnCount or 0) - (availableSeatsAfterSpawn or 0))
-                        print(("[CheckNextStop] seatsNeeded=%d (after spawn), passengers=%d/%d"):format(seatsNeeded, BusJob.passengers, BusJob.maxPassengers))
 
                         if seatsNeeded > 0 then
-                            if lib and lib.notify then
-                                lib.notify({ title = "Esecuzione scarico", description = "Eseguo lo scarico prenotato alla fermata.", type = "info", duration = 5000 })
-                            else
-                                Framework.Notify("Eseguo lo scarico prenotato alla fermata.")
-                            end
+                            PlayLangNotify("performing_booked_stop_title", "performing_booked_stop_description", "performing_booked_stop_soundEffect", "info", 6000)
+
                             ForceUnloadPeds(seatsNeeded)
-                        else
-                            print("[CheckNextStop] No seats needed after spawn; proceeding without forced unload")
                         end
                     else
-                        if lib and lib.notify then
-                            lib.notify({ title = "Esecuzione scarico", description = "Eseguo lo scarico prenotato alla fermata.", type = "info", duration = 5000 })
-                        else
-                            Framework.Notify("Eseguo lo scarico prenotato alla fermata.")
-                        end
+                        PlayLangNotify("performing_booked_stop_title", "performing_booked_stop_description", "performing_booked_stop_soundEffect", "info", 6000)
+
                         CreateWaitingPedsAtStop(nextStop, nextStopIndex)
                     end
 
                     return
-                else
-                    print(("[CheckNextStop] pendingForcedUnload but veh not within %.1fm; waiting (vehDist=%.2f)"):format(arrivedThreshold, vehDist))
                 end
             end
 
@@ -1255,17 +1092,14 @@ function CheckNextStop()
             if BusJob.passengers > 0 then
                 local isLastLeg = (nextStopIndex >= BusJob.totalStops - 1)
                 if isLastLeg then
-                    Framework.Notify(GetLang("passenger_unloading"))
+                    PlayLangNotify("passenger_unloading_title", "passenger_unloading_description", "passenger_unloading_soundEffect", "info", 6000)
+
                     local now = GetGameTimer()
                     if not BusJob.lastUnloadTime or (now - BusJob.lastUnloadTime > 5000) then
                         BusJob.lastUnloadTime = now
                         UnloadPassengers()
-                    else
-                        print("[CheckNextStop] Skipping UnloadPassengers due to lastUnloadTime cooldown")
                     end
                     Citizen.Wait(2000)
-                else
-                    print("[CheckNextStop] Skip auto unload on intermediate stop")
                 end
             end
 
@@ -1283,11 +1117,7 @@ function CheckNextStop()
                             BusJob.lastUnloadTime = now2
                             UnloadPassengers()
                             Citizen.Wait(2000)
-                        else
-                            print("[CheckNextStop] Skipping UnloadPassengers (second branch) due to lastUnloadTime cooldown")
                         end
-                    else
-                        print("[CheckNextStop] Full bus but intermediate stop: no auto unload here")
                     end
                     CreateWaitingPedsAtStop(nextStop, nextStopIndex)
                 end
@@ -1325,8 +1155,6 @@ function CreateWaitingPedsAtStop(stop, stopIndex)
         local vehDist = stopWorld and #(doorPos - stopWorld) or 9999.0
         local arrivedThreshold = 10.0
 
-        print(("[CreateWaitingPedsAtStop] FULL BUS: speed=%.2f vehDist=%.2f thr=%.1f passengers=%d/%d pedCount=%d"):format(speed, vehDist, arrivedThreshold, BusJob.passengers, BusJob.maxPassengers, pedCount))
-
         -- se ti muovi o non sei abbastanza vicino -> programma fermata prenotata
         if speed > 0.5 or vehDist > arrivedThreshold then
             if not BusJob.pendingForcedUnload then
@@ -1337,19 +1165,7 @@ function CreateWaitingPedsAtStop(stop, stopIndex)
                     pedCount = pedCount,
                     spawned = 0,
                 }
-                if lib and lib.notify then
-                    lib.notify({
-                        title = "Fermata prenotata",
-                        description = "UNO o più passeggeri scenderanno alla fermata prenotata appena ti fermerai.",
-                        type = "info",
-                        duration = 6000,
-                    })
-                else
-                    Framework.Notify("Fermata prenotata: attendi che i passeggeri scendano prima di procedere.")
-                end
-                print(("[CreateWaitingPedsAtStop] scheduled pendingForcedUnload=true; pendingSpawn.pedCount=%d"):format(pedCount))
-            else
-                print("[CreateWaitingPedsAtStop] pendingForcedUnload already true; skipping reschedule")
+                PlayLangNotify("booked_stop_scheduled_title", "booked_stop_scheduled_description", "booked_stop_scheduled_soundEffect", "info", 6000)
             end
             return
         end
@@ -1357,25 +1173,12 @@ function CreateWaitingPedsAtStop(stop, stopIndex)
         -- se sei fermo e vicino -> scarico prenotato immediato
         BusJob.pendingForcedUnload = false
         local seatsNeeded = pedCount
-        print(("[CreateWaitingPedsAtStop] Immediate forced unload seatsNeeded=%d at stopIndex=%d"):format(seatsNeeded, stopIndex))
-
-        if lib and lib.notify then
-            lib.notify({
-                title = "Esecuzione scarico",
-                description = "Eseguo lo scarico prenotato alla fermata.",
-                type = "info",
-                duration = 5000,
-            })
-        else
-            Framework.Notify("Eseguo lo scarico prenotato alla fermata.")
-        end
+        PlayLangNotify("performing_booked_stop_title", "performing_booked_stop_description", "performing_booked_stop_soundEffect", "info", 6000)
 
         if seatsNeeded > 0 then
             ForceUnloadPeds(seatsNeeded)
         end
-
         local spawned = SpawnWaitingPeds(stop, pedCount)
-        print(("[CreateWaitingPedsAtStop] Spawned waiting peds after immediate unload: %d"):format(spawned))
         return
     end
 
@@ -1387,12 +1190,7 @@ function CreateWaitingPedsAtStop(stop, stopIndex)
         spawnCount = math.min(pedCount, availableSeats)
     end
 
-    local spawned = SpawnWaitingPeds(stop, spawnCount)
-    if spawned > 0 then
-        print(("[CreateWaitingPedsAtStop] Spawned waiting peds: %d (available=%d)"):format(spawned, availableSeats))
-    else
-        print("[CreateWaitingPedsAtStop] No peds spawned (possibly zero available seats)")
-    end
+    SpawnWaitingPeds(stop, spawnCount)
 end
 
 function CreateNextStopBlip()
@@ -1464,27 +1262,7 @@ function CompleteMission()
     })
 
     CleanupMission()
-
-    BusJob = {
-        active = false,
-        missionId = nil,
-        missionName = nil,
-        vehicle = nil,
-        route = nil,
-        currentStop = 0,
-        totalStops = 0,
-        passengers = 0,
-        maxPassengers = 0,
-        blips = {},
-        checkpoints = {},
-        reward = 0,
-        xp = 0,
-        waitingPeds = {},
-        loadingPeds = false,
-        activePeds = {},
-        exitTime = 0,
-        exitWarning = false,
-    }
+    BusJob = ResetBusJob()
 end
 
 function CleanupMission()
@@ -1518,7 +1296,7 @@ end
 
 function GetStopName(routeId, stopIndex)
     if not routeId or not stopIndex or not Config.Stops[routeId] or not Config.Stops[routeId][stopIndex] then
-        return "Bilinmeyen Durak"
+        return "Unknown Stop"
     end
 
     return Config.Stops[routeId][stopIndex].name
@@ -1531,7 +1309,7 @@ function GetMissionName(missionId)
         end
     end
 
-    return "Bilinmeyen GÃƒÂ¶rev"
+    return "Unknown Mission"
 end
 
 function DrawText3D(x, y, z, text)
@@ -1557,6 +1335,185 @@ function DrawBusHelper(text)
 end
 
 Citizen.CreateThread(function()
+    local lastHealth = nil
+    local healthPenalty = 0
+    while true do
+        Wait(1000)
+        if BusJob.active and BusJob.vehicle and DoesEntityExist(BusJob.vehicle) then
+            local health = GetVehicleEngineHealth(BusJob.vehicle)
+
+            SendNUIMessage({
+                type = "vehicleHealth",
+                value = health,
+            })
+
+            -- logica della penalità
+            if health >= 900 then
+                healthPenalty = 0
+            elseif health >= 750 then
+                healthPenalty = 1
+            elseif health >= 500 then
+                healthPenalty = 2
+            elseif health >= 200 then
+                healthPenalty = 3
+            else
+                healthPenalty = 4
+            end
+
+            -- fallisci missione se salute < 200
+            if healthPenalty == 4 and BusJob.active then
+                PlayLangNotify("MF_bus_damaged_title", "MF_bus_damaged_description", "MF_bus_damaged_soundEffect", "warning", 6000)
+                CleanupMission()
+                SendNUIMessage({ type = "hideRouteUI" })
+                BusJob.active = false
+            end
+
+            -- notifica se veicolo viene danneggiato
+            if lastHealth and health < lastHealth then
+                PlayLangNotify("bus_damaged_title", "bus_damaged_description", "bus_damaged_soundEffect", "warning", 6000)
+            end
+            lastHealth = health
+        else
+            lastHealth = nil
+        end
+    end
+end)
+
+Citizen.CreateThread(function()
+    local npcLabel = Config.NPC_OXTARGET_LABEL or "Lavora come autista"
+
+    exports.ox_target:addBoxZone({
+        coords = vec3(Config.NPCLocation.x, Config.NPCLocation.y, Config.NPCLocation.z),
+        size = vec3(1.0, 1.0, 2.0), -- width, length, height
+        rotation = Config.NPCLocation.w,
+        options = { {
+            name = "bus_start",
+            label = npcLabel,
+            icon = "fa-solid fa-bus",
+            canInteract = function()
+                return not BusJob.active
+            end,
+            onSelect = function()
+                OpenBusJobUI()
+            end,
+        } },
+    })
+
+    local blip = AddBlipForCoord(Config.NPCLocation.x, Config.NPCLocation.y, Config.NPCLocation.z)
+    SetBlipSprite(blip, 513)
+    SetBlipDisplay(blip, 4)
+    SetBlipScale(blip, 0.75)
+    SetBlipColour(blip, 47)
+    SetBlipAsShortRange(blip, true)
+    BeginTextCommandSetBlipName("STRING")
+    AddTextComponentString("ATAC")
+    EndTextCommandSetBlipName(blip)
+end)
+
+Citizen.CreateThread(function()
+    while true do
+        Citizen.Wait(0)
+
+        local playerPed = PlayerPedId()
+        local playerCoords = GetEntityCoords(playerPed)
+        local npcCoords = vec3(Config.NPCLocation.x, Config.NPCLocation.y, Config.NPCLocation.z)
+        local distance = #(playerCoords - npcCoords)
+
+        if BusJob.active and not BusJob.loadingPeds and #BusJob.waitingPeds > 0 then
+            local nextStopIndex = BusJob.currentStop + 1
+            if nextStopIndex <= BusJob.totalStops then
+                local nextStop = Config.Stops[BusJob.route][nextStopIndex]
+                local stopCoords = vec3(nextStop.coords.x, nextStop.coords.y, nextStop.coords.z)
+                local dist = #(playerCoords - stopCoords)
+
+                if dist < 15.0 then
+                    if IsPedInAnyVehicle(playerPed, false) then
+                        local vehicle = GetVehiclePedIsIn(playerPed, false)
+
+                        if vehicle == BusJob.vehicle then
+                            if BusJob.pendingForcedUnload or (BusJob.pendingSpawn and BusJob.pendingSpawn.stop) then
+                                -- quando è in corso uno scarico forzato o programmato, impedisci il caricamento dei negri con (E/H)
+                                -- questo evita di bypassare lo scarico forzato e corrompere le fermate successive
+                                DrawBusHelper(GetLang("stop_forced_unload_pending") or "Stop booked: wait for unload")
+                            else
+                                if not (BusJob.pedsToUnloadNext and BusJob.pedsToUnloadNext > 0) then
+                                    DrawBusHelper(GetLang("passenger_startloading"))
+                                end
+
+                                if IsControlJustPressed(0, 38) or IsControlJustPressed(0, 74) then
+                                    if not BusJob.loadingPeds then
+                                        StartLoadingPassengers()
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end)
+
+-- loop “stato missione” ogni 3 secondi: UI, bus pieno vicino alla fermata, ecc.
+Citizen.CreateThread(function()
+    while true do
+        Citizen.Wait(3000)
+
+        if BusJob.active then
+            local playerPed = PlayerPedId()
+            local inVehicle = IsPedInVehicle(playerPed, BusJob.vehicle, true)
+
+            if inVehicle then
+                SendNUIMessage({
+                    type = "updateRoute",
+                    data = {
+                        currentStop = BusJob.currentStop,
+                        totalStops = BusJob.totalStops,
+                        nextStop = GetStopName(BusJob.route, BusJob.currentStop + 1),
+                        passengers = BusJob.passengers,
+                        maxPassengers = BusJob.maxPassengers,
+                    },
+                })
+
+                -- bus pieno e fermo: scarico automatico SOLO sull'ultima tratta
+                if BusJob.passengers >= BusJob.maxPassengers and not BusJob.loadingPeds then
+                    local speed = GetEntitySpeed(BusJob.vehicle) or 0.0
+
+                    if speed < 0.5 then
+                        local playerCoords = GetEntityCoords(playerPed)
+                        local nextStopIndex = BusJob.currentStop + 1
+                        local isNearStop = false
+
+                        if nextStopIndex <= BusJob.totalStops then
+                            local nextStop = Config.Stops[BusJob.route][nextStopIndex]
+                            local stopCoords = GetStopWorldCoords(nextStop)
+                            local distanceToStop = #(playerCoords - stopCoords)
+
+                            if distanceToStop < 15.0 then
+                                isNearStop = true
+                            end
+                        end
+
+                        if isNearStop then
+                            local isLastLeg = (nextStopIndex >= BusJob.totalStops - 1)
+
+                            if isLastLeg then
+                                if not BusJob.pendingForcedUnload then
+                                    UnloadPassengers()
+                                end
+                            end
+                        end
+                    end
+                end
+            else
+                -- nascondi UI se non in veicolo
+                SendNUIMessage({ type = "hideRouteUI" })
+            end
+        end
+    end
+end)
+
+Citizen.CreateThread(function()
     local hash = GetHashKey(Config.NPCModel)
 
     RequestModel(hash)
@@ -1575,9 +1532,6 @@ end)
 
 function DrawStopMarker(coords)
     DrawMarker(2, coords.x, coords.y, coords.z, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 255, 255, 0, 100, false, true, 2, false, nil, nil, false)
-
-    -- DrawMarker(42, coords.x, coords.y, coords.z + 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-    --    1.0, 1.0, 1.0, 255, 255, 0, 100, false, true, 2, nil, nil, nil, false)
 end
 
 Citizen.CreateThread(function()
@@ -1599,8 +1553,6 @@ Citizen.CreateThread(function()
                     DrawStopMarker(stopCoords)
 
                     if distance < 15.0 then
-                        -- DrawText3D(stopCoords.x, stopCoords.y, stopCoords.z + 1.5, nextStop.name)
-
                         if IsPedInAnyVehicle(playerPed, false) then
                             local vehicle = GetVehiclePedIsIn(playerPed, false)
 
@@ -1609,36 +1561,14 @@ Citizen.CreateThread(function()
 
                                 if speed < 0.5 then
                                     DrawMarker(2, stopCoords.x, stopCoords.y, stopCoords.z, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0, 255, 0, 100, false, true, 2, false, nil, nil, false)
-
-                                    -- if nextStopIndex < BusJob.totalStops then
-                                    --    DrawText3D(stopCoords.x, stopCoords.y, stopCoords.z + 2.0, "[E] " .. GetLang("stop_action_text"))
-                                    -- else
-                                    --    DrawText3D(stopCoords.x, stopCoords.y, stopCoords.z + 2.0, GetLang("last_stop_text"))
-                                    -- end
                                 else
                                     DrawMarker(2, stopCoords.x, stopCoords.y, stopCoords.z, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 255, 0, 0, 100, false, true, 2, false, nil, nil, false)
-
-                                    -- DrawText3D(stopCoords.x, stopCoords.y, stopCoords.z + 2.0, GetLang("stop_vehicle_text"))
                                 end
                             end
                         end
                     end
                 end
             end
-
-            -- for i, stop in ipairs(Config.Stops[BusJob.route]) do
-            --    local stopCoords = stop.coords
-            --    local distance = #(playerCoords - stopCoords)
-            --
-            --    if distance < 200.0 and i ~= nextStopIndex then
-            --        DrawMarker(1, stopCoords.x, stopCoords.y, stopCoords.z - 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-            --            3.0, 3.0, 0.5, 125, 125, 125, 50, false, true, 2, false, nil, nil, false)
-            --
-            --        if distance < 20.0 then
-            --            DrawText3D(stopCoords.x, stopCoords.y, stopCoords.z + 1.0, stop.name)
-            --        end
-            --    end
-            -- end
         end
     end
 end)

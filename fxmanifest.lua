@@ -2,6 +2,10 @@ fx_version 'cerulean'
 game 'gta5'
 lua54 'yes'
 
+author 'RikiCatte'
+
+data_file "DLC_ITYP_REQUEST" "stream/**/**.ytyp"
+
 shared_scripts {
     'shared/config.lua',
     'shared/utils.lua',
@@ -26,5 +30,6 @@ files {
     'ui/style/*.css',
     'ui/img/*.png',
     'ui/fonts/SFPRODISPLAYBOLD.OTF',
-    'ui/fonts/SFPRODISPLAYMEDIUM.OTF'
+    'ui/fonts/SFPRODISPLAYMEDIUM.OTF',
+    'soundsEffects/**.mp3',
 }
