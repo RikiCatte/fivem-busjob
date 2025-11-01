@@ -17,6 +17,8 @@ const BusJobApp = {
                 passengers: 0,
                 maxPassengers: 0
             },
+            passengerState: 100,
+            vehiclePercent: 100,
             searchQuery: "",
             config: null,
             vehicleHealth: 1000,
@@ -147,6 +149,57 @@ const BusJobApp = {
                 penaltyText: (lang[keyBase + '_penaltyText'] || defaults[state].penaltyText),
             };
         },
+        // mappa una percentuale 0..100 a uno stato usato per icone/testi
+        getStateFromPercent(percent) {
+            const v = (typeof percent === 'number') ? percent : 100;
+            if (v >= 80) return 'perfect';
+            if (v >= 60) return 'good';
+            if (v >= 40) return 'fair';
+            if (v >= 20) return 'poor';
+            return 'fail';
+        },
+
+        // restituisce icona + testo per uno stato basato su percentuale
+        getStateInfoFromPercent(percent) {
+            const state = this.getStateFromPercent(percent);
+            return this.getVehicleStateInfo(state);
+        },
+        getPassengerStateInfo(value) {
+            const cfg = this.config || {};
+            const lang = cfg.Language || {};
+
+            // range: >=80 perfetto, >=60 buono, >=40 discreto, >=20 scarso, <20 fallito
+            const defaults = {
+                perfect: { icon: 'img/state-perfect.png', text: 'Passeggeri Felici' },
+                good: { icon: 'img/state-good.png', text: 'Passeggeri Soddisfatti' },
+                fair: { icon: 'img/state-fair.png', text: 'Passeggeri Insoddisfatti' },
+                poor: { icon: 'img/state-poor.png', text: 'Passeggeri Arrabbiati' },
+                fail: { icon: 'img/state-fail.png', text: 'Missione Fallita' },
+            };
+
+            const v = (typeof value === 'number') ? value : 100;
+
+            if (v >= 80) return {
+                icon: (lang['ui_passenger_perfect_icon'] || lang['ui_state_perfect_icon'] || defaults.perfect.icon),
+                text: (lang['ui_passenger_perfect_text'] || lang['ui_state_perfect_healthText'] || defaults.perfect.text)
+            };
+            if (v >= 60) return {
+                icon: (lang['ui_passenger_good_icon'] || lang['ui_state_good_icon'] || defaults.good.icon),
+                text: (lang['ui_passenger_good_text'] || lang['ui_state_good_healthText'] || defaults.good.text)
+            };
+            if (v >= 40) return {
+                icon: (lang['ui_passenger_fair_icon'] || lang['ui_state_fair_icon'] || defaults.fair.icon),
+                text: (lang['ui_passenger_fair_text'] || lang['ui_state_fair_healthText'] || defaults.fair.text)
+            };
+            if (v >= 20) return {
+                icon: (lang['ui_passenger_poor_icon'] || lang['ui_state_poor_icon'] || defaults.poor.icon),
+                text: (lang['ui_passenger_poor_text'] || lang['ui_state_poor_healthText'] || defaults.poor.text)
+            };
+            return {
+                icon: (lang['ui_passenger_fail_icon'] || lang['ui_state_fail_icon'] || defaults.fail.icon),
+                text: (lang['ui_passenger_fail_text'] || lang['ui_state_fail_healthText'] || defaults.fail.text)
+            };
+        },
 
         showUI() {
             this.isUIVisible = true;
@@ -252,6 +305,10 @@ const BusJobApp = {
             if (data.type === 'vehicleHealth') {
                 this.vehicleHealth = data.value;
 
+                // calcola la percentuale dallo stato del veicolo (0..1000 -> 0..100)
+                const percent = Math.max(0, Math.min(100, Math.round((data.value / 1000) * 100)));
+                this.vehiclePercent = percent;
+
                 const state = this.getVehicleStateFromHealth(data.value);
                 this.vehicleHealthStatus = state;
 
@@ -275,6 +332,13 @@ const BusJobApp = {
                     ...this.activeMission,
                     ...data.data
                 };
+                if (data.data && data.data.passengerState !== undefined) {
+                    this.passengerState = data.data.passengerState
+                }
+                // aggiorna vehiclePercent se fornito via data (alcuni messaggi includono entrambi)
+                if (data.data && data.data.vehicleHealthPercent !== undefined) {
+                    this.vehiclePercent = data.data.vehicleHealthPercent
+                }
                 this.isRouteVisible = true;
             } else if (data.type === 'hideRouteUI') {
                 this.hideRouteUI();

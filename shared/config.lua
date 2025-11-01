@@ -18,11 +18,21 @@ Config.LevelXP = {
     [10] = 30000,
 }
 
+-- now per-model configuration: each model can specify maxPassengers, plate (string or "random") and maxSpeedKmh (0 = disabled)
 Config.VehicleMaxPassengers = {
-    ["bus"] = 11,
-    ["tourbus"] = 9,
-    ["coach"] = 9,
-    ["dailymbgilo"] = 7,
+    ["bus"] = { maxPassengers = 11, plate = "porcodio", maxSpeedKmh = 80 },
+    ["tourbus"] = { maxPassengers = 9, plate = "random", maxSpeedKmh = 80 },
+    ["coach"] = { maxPassengers = 9, plate = "random", maxSpeedKmh = 90 },
+    ["dailymbgilo"] = { maxPassengers = 7, plate = "random", maxSpeedKmh = 80 },
+}
+
+-- passenger/overspeed tuning
+Config.PassengerOverspeed = {
+    enabled = true,
+    -- how much satisfaction is removed on each overspeed panic event
+    satisfactionDecay = 3,
+    -- minimal interval between subsequent panic vocalizations (ms)
+    panicCooldown = 5000,
 }
 
 -- Soglie per lo stato del veicolo (valori inclusivi: >= value -> stato)
@@ -252,7 +262,8 @@ Config.Language = {
     ["ui_remaining_stops"] = "FERMATE",
     ["ui_time_left"] = "TEMPO",
     ["ui_next_stop"] = "PROSSIMA FERMATA",
-    ["ui_passengers_count"] = "PASSEGGERI",
+    ["ui_passengers_count"] = "NUMERO PASSEGGERI",
+    ["ui_passengers_state"] = "STATO PASSEGGERI",
 
     ["ui_state_perfect_icon"] = "../ui/img/state-perfect.png",
     ["ui_state_perfect_healthText"] = "Veicolo Perfetto",
@@ -351,4 +362,11 @@ Config.Language = {
     ["performing_booked_stop_title"] = "Rimani fermo",
     ["performing_booked_stop_description"] = "I passeggeri che hanno prenotato la fermata stanno scendendo",
     ["performing_booked_stop_soundEffect"] = "",
+    ["MF_passengers_failed_title"] = "Missione Fallita",
+    ["MF_passengers_failed_description"] = "I passeggeri sono troppo insoddisfatti.",
+    ["MF_passengers_failed_soundEffect"] = "",
+
+    ["bus_overspeed_title"] = "Guida più lentamente!",
+    ["bus_overspeed_description"] = "I passeggeri si stanno spaventando a causa della tua guida spericolata.",
+    ["bus_overspeed_soundEffect"] = "",
 }

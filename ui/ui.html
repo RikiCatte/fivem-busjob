@@ -59,9 +59,9 @@
       <div v-if="isRouteVisible" id="routePanel">
         <!-- faccina stato del cazzo di veicolo -->
         <div class="flex flex-col items-center justify-center mr-2">
-          <span class="text-[.65vw] text-[#D2DDE3] font-[600] displayMedium">{{ getLang("ui_vehicle_state") }}:</span>
-          <img :src="vehicleHealthIcon" :alt="vehicleHealthStatus" style="width:2vw;height:2vw;margin-top:0.25vw;" />
-          <span v-if="vehiclePenaltyText" class="text-[.8vw] text-[#F25B3B]">{{ vehiclePenaltyText }}</span>
+          <span class="text-[.65vw] text-[#D2DDE3] font-[600] displayMedium">{{ getLang("ui_vehicle_state") }}: {{ vehiclePercent }}% &nbsp; {{ getLang("ui_passengers_state") }}: {{ passengerState }}%</span>
+          <img :src="getStateInfoFromPercent(Math.min(vehiclePercent, passengerState)).icon" :alt="getStateInfoFromPercent(Math.min(vehiclePercent, passengerState)).healthText" style="width:2vw;height:2vw;margin-top:0.25vw;" />
+          <!-- <span class="text-[.8vw] text-[#D2DDE3]">{{ getStateInfoFromPercent(Math.min(vehiclePercent, passengerState)).healthText }}</span> -->
         </div>
 
         <!-- fermate rimanenti -->

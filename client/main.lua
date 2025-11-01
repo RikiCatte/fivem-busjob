@@ -142,6 +142,8 @@ local function ResetBusJob()
         totalStops = 0,
         passengers = 0,
         maxPassengers = 0,
+        vehicleModel = nil,
+        vehicleCfg = nil,
         blips = {},
         checkpoints = {},
         reward = 0,
@@ -152,6 +154,8 @@ local function ResetBusJob()
         exitTime = 0,
         exitWarning = false,
         lastUnloadTime = 0,
+        satisfaction = 100,
+        lastOverspeedPanic = 0,
         stopTimerActive = false,
         timerThreadRunning = false,
         stopTimeMax = nil,
@@ -173,6 +177,16 @@ local function ClearWaitingPeds()
         end
     end
     BusJob.waitingPeds = {}
+end
+
+-- funzione wrapper per SendNUIMessage che logga prima/dopo il messaggio per facilitare debug
+local function SafeSendNUIMessage(msg)
+    if not msg then
+        return
+    end
+    print("[busjob] -> Sending NUI message, type= " .. tostring(msg.type or "(nil)"))
+    SendNUIMessage(msg)
+    print("[busjob] <- Sent NUI message, type= " .. tostring(msg.type or "(nil)"))
 end
 
 local function StartOrResumeStopTimer()
@@ -291,6 +305,7 @@ function ForceUnloadPeds(toUnload)
                 nextStop = GetStopName(BusJob.route, BusJob.currentStop + 1),
                 passengers = BusJob.passengers,
                 maxPassengers = BusJob.maxPassengers,
+                passengerState = BusJob.satisfaction,
             },
         })
     end)
@@ -579,6 +594,7 @@ function StartLoadingPassengers()
                 nextStop = GetStopName(BusJob.route, BusJob.currentStop + 1),
                 passengers = BusJob.passengers,
                 maxPassengers = BusJob.maxPassengers,
+                passengerState = BusJob.satisfaction,
             },
         })
 
@@ -667,6 +683,7 @@ function UnloadPassengers()
                         nextStop = GetStopName(BusJob.route, BusJob.currentStop + 1),
                         passengers = BusJob.passengers,
                         maxPassengers = BusJob.maxPassengers,
+                        passengerState = BusJob.satisfaction,
                     },
                 })
 
@@ -742,6 +759,7 @@ function UnloadAllPassengers()
                 nextStop = GetStopName(BusJob.route, BusJob.currentStop + 1),
                 passengers = BusJob.passengers,
                 maxPassengers = BusJob.maxPassengers,
+                passengerState = BusJob.satisfaction,
             },
         })
 
@@ -824,6 +842,7 @@ function OpenBusJobRouteUI()
                 nextStop = GetStopName(BusJob.route, BusJob.currentStop + 1),
                 passengers = BusJob.passengers,
                 maxPassengers = BusJob.maxPassengers,
+                passengerState = BusJob.satisfaction,
                 mugshot = mugshot_txd,
             },
             config = Config,
@@ -889,7 +908,6 @@ function StartBusMission(missionId)
         return
     end
 
-    -- usa ResetBusJob per avere lo stato iniziale canonico e ridurre duplicazioni
     BusJob = ResetBusJob()
     BusJob.active = true
     BusJob.missionId = missionId
@@ -899,7 +917,17 @@ function StartBusMission(missionId)
     BusJob.currentStop = 0
     BusJob.totalStops = #Config.Stops[missionData.stops]
     BusJob.passengers = 0
-    BusJob.maxPassengers = Config.VehicleMaxPassengers[missionData.vehicleModel]
+
+    -- supporta sia la vecchia configurazione numerica che la nuova tabella per modello
+    BusJob.vehicleModel = missionData.vehicleModel
+    local vcfg = Config.VehicleMaxPassengers and Config.VehicleMaxPassengers[missionData.vehicleModel]
+    if type(vcfg) == "table" then
+        BusJob.vehicleCfg = vcfg
+        BusJob.maxPassengers = vcfg.maxPassengers or 0
+    else
+        BusJob.vehicleCfg = nil
+        BusJob.maxPassengers = vcfg or 0
+    end
     BusJob.blips = {}
     BusJob.checkpoints = {}
     BusJob.reward = missionData.payment
@@ -914,6 +942,16 @@ function StartBusMission(missionId)
     BusJob.vehicle = CreateVehicle(vehicleHash, missionData.vehicleSpawn.x, missionData.vehicleSpawn.y, missionData.vehicleSpawn.z, missionData.vehicleSpawn.w, true, false)
     SetVehicleEngineOn(BusJob.vehicle, true, true, false)
     SetVehicleOnGroundProperly(BusJob.vehicle)
+
+    -- applica targa personalizzata se configurata (e ~= "random")
+    if BusJob.vehicleCfg and type(BusJob.vehicleCfg.plate) == "string" then
+        local plateLower = string.lower(BusJob.vehicleCfg.plate or "")
+        if plateLower ~= "random" and BusJob.vehicleCfg.plate ~= "" then
+            -- print("[busjob] Applying custom plate '" .. tostring(BusJob.vehicleCfg.plate) .. "' to vehicle")
+            SetVehicleNumberPlateText(BusJob.vehicle, BusJob.vehicleCfg.plate)
+            -- print("[busjob] Plate applied")
+        end
+    end
 
     -- Framework.GiveVehicleKeys(BusJob.vehicle)
 
@@ -993,6 +1031,7 @@ function CheckNextStop()
                             nextStop = GetLang("parking_stop"),
                             passengers = BusJob.passengers,
                             maxPassengers = BusJob.maxPassengers,
+                            passengerState = BusJob.satisfaction,
                         },
                     })
 
@@ -1240,16 +1279,34 @@ end
 function CompleteMission()
     -- calcolo penalità
     local health = BusJob.vehicle and DoesEntityExist(BusJob.vehicle) and GetVehicleEngineHealth(BusJob.vehicle) or 1000
-    local finalReward = BusJob.reward
+    local total = BusJob.reward or 0
+    local R1 = math.floor(total / 2)
+    local R2 = total - R1
+
+    -- calcolo penalita per salute veicolo (0..1000)
     if health < 900 and health >= 750 then
-        finalReward = math.floor(finalReward * 0.9)
+        R1 = math.floor(R1 * 0.9)
     elseif health < 750 and health >= 500 then
-        finalReward = math.floor(finalReward * 0.8)
+        R1 = math.floor(R1 * 0.75)
     elseif health < 500 and health >= 200 then
-        finalReward = math.floor(finalReward * 0.5)
+        R1 = math.floor(R1 * 0.50)
     elseif health < 200 then
-        finalReward = 0
+        R1 = math.floor(R1 * 0.25)
     end
+
+    -- calcolo penalita per soddisfazione passeggeri (0..1000)
+    local sodpas = (BusJob.satisfaction or 100) * 10
+    if sodpas < 900 and sodpas >= 750 then
+        R2 = math.floor(R2 * 0.9)
+    elseif sodpas < 750 and sodpas >= 500 then
+        R2 = math.floor(R2 * 0.75)
+    elseif sodpas < 500 and sodpas >= 200 then
+        R2 = math.floor(R2 * 0.50)
+    elseif sodpas < 200 then
+        R2 = math.floor(R2 * 0.25)
+    end
+
+    local finalReward = R1 + R2
 
     Framework.TriggerCallback("busjob:server:rewardPlayer", function(success)
         if success then
@@ -1373,6 +1430,82 @@ Citizen.CreateThread(function()
                 PlayLangNotify("bus_damaged_title", "bus_damaged_description", "bus_damaged_soundEffect", "warning", 6000)
             end
             lastHealth = health
+
+            -- logica overspeed / panico passeggeri (se configurato maxSpeedKmh per modello)
+            if Config.PassengerOverspeed and Config.PassengerOverspeed.enabled and BusJob.vehicleCfg and BusJob.vehicleCfg.maxSpeedKmh and BusJob.vehicleCfg.maxSpeedKmh > 0 and BusJob.passengers and BusJob.passengers > 0 then
+                local speedKmh = (GetEntitySpeed(BusJob.vehicle) or 0.0) * 3.6
+                local maxKmh = BusJob.vehicleCfg.maxSpeedKmh or 0
+                if speedKmh > maxKmh then
+                    local now = GetGameTimer()
+                    local cooldown = (BusJob.vehicleCfg.panicCooldown or Config.PassengerOverspeed.panicCooldown or 5000)
+                    if not BusJob.lastOverspeedPanic or (now - BusJob.lastOverspeedPanic) > cooldown then
+                        PlayLangNotify("bus_overspeed_title", "bus_overspeed_description", "bus_overspeed_soundEffect", "warning", 6000)
+
+                        -- lista degl "spaventi" (scegli da https://docs.fivem.net/docs/game-references/speeches/)
+                        local panicSpeechList = {
+                            "GENERIC_FRIGHTENED_MED",
+                            "GENERIC_FRIGHTENED_HIGH",
+                            "GENERIC_SHOCKED_MED",
+                            "GENERIC_SHOCKED_HIGH",
+                            "COWER",
+                            "DRIVEN_FAST",
+                        }
+
+                        -- per ogni passeggero prova a farlo 'lamentare' / spaventare
+                        for _, pedData in ipairs(BusJob.activePeds) do
+                            if pedData and pedData.ped and DoesEntityExist(pedData.ped) then
+                                -- assicurati che il ped sia nello stesso veicolo (per evitare ped esterni)
+                                local pedVeh = GetVehiclePedIsIn(pedData.ped, false)
+                                if pedVeh == BusJob.vehicle then
+                                    local now = GetGameTimer()
+                                    local cooldown = BusJob.vehicleCfg.panicCooldown or Config.PassengerOverspeed.panicCooldown or 5000 -- ms
+
+                                    pedData._lastPanic = pedData._lastPanic or 0
+                                    if (now - pedData._lastPanic) >= cooldown then
+                                        -- scegli random speech
+                                        local speech = panicSpeechList[math.random(1, #panicSpeechList)]
+                                        local speechParam = "SPEECH_PARAMS_STANDARD"
+
+                                        PlayPedAmbientSpeechNative(pedData.ped, speech, speechParam)
+
+                                        -- aggiorna cooldown per quel ped
+                                        pedData._lastPanic = now
+
+                                    end
+                                end
+                            end
+                        end
+
+                        -- diminuzuione proporzionale della soddisfazione: base * (1 + extra*3)
+                        local base = (BusJob.vehicleCfg.satisfactionDecay or Config.PassengerOverspeed.satisfactionDecay or 3)
+                        local overRatio = math.max(0, (speedKmh - maxKmh) / (maxKmh > 0 and maxKmh or 1))
+                        local decay = math.ceil(base * (1 + overRatio * 3))
+
+                        BusJob.satisfaction = math.max(0, (BusJob.satisfaction or 100) - decay)
+                        BusJob.lastOverspeedPanic = now
+
+                        SendNUIMessage({
+                            type = "updateRoute",
+                            data = {
+                                currentStop = BusJob.currentStop,
+                                totalStops = BusJob.totalStops,
+                                nextStop = GetStopName(BusJob.route, BusJob.currentStop + 1),
+                                passengers = BusJob.passengers,
+                                maxPassengers = BusJob.maxPassengers,
+                                passengerState = BusJob.satisfaction,
+                            },
+                        })
+
+                        -- se troppo basso -> fallisci missione
+                        if BusJob.satisfaction and BusJob.satisfaction < 20 then
+                            PlayLangNotify("MF_passengers_failed_title", "MF_passengers_failed_description", "MF_passengers_failed_soundEffect", "error", 6000)
+                            CleanupMission()
+                            SendNUIMessage({ type = "hideRouteUI" })
+                            BusJob.active = false
+                        end
+                    end
+                end
+            end
         else
             lastHealth = nil
         end
@@ -1472,6 +1605,7 @@ Citizen.CreateThread(function()
                         nextStop = GetStopName(BusJob.route, BusJob.currentStop + 1),
                         passengers = BusJob.passengers,
                         maxPassengers = BusJob.maxPassengers,
+                        passengerState = BusJob.satisfaction,
                     },
                 })
 
