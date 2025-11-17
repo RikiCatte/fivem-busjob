@@ -20,7 +20,7 @@ Config.LevelXP = {
 
 -- now per-model configuration: each model can specify maxPassengers, plate (string or "random") and maxSpeedKmh (0 = disabled)
 Config.VehicleMaxPassengers = {
-    ["bus"] = { maxPassengers = 11, plate = "porcodio", maxSpeedKmh = 80 },
+    ["bus"] = { maxPassengers = 11, plate = "test", maxSpeedKmh = 80 },
     ["tourbus"] = { maxPassengers = 9, plate = "random", maxSpeedKmh = 80 },
     ["coach"] = { maxPassengers = 9, plate = "random", maxSpeedKmh = 90 },
     ["dailymbgilo"] = { maxPassengers = 7, plate = "random", maxSpeedKmh = 80 },
@@ -33,6 +33,18 @@ Config.PassengerOverspeed = {
     satisfactionDecay = 3,
     -- minimal interval between subsequent panic vocalizations (ms)
     panicCooldown = 5000,
+}
+
+-- Comfort e penalità temperatura cabina
+Config.Climate = {
+    enabled = true,
+    comfortMin = 19.0,      -- °C: in questa fascia nessuna penalità
+    comfortMax = 25.0,      -- °C
+    decayPerDegree = 1.2,   -- punti soddisfazione persi per ogni °C fuori fascia ad ogni call
+    maxDecayPerTick = 8,    -- clamp per evitare picchi
+    tickMs = 5000,          -- deve combaciare col tick del thread clima
+    notify = true,          -- mostrare notifica quando è troppo caldo/freddo (rate-limited)
+    notifyCooldownMs = 12000
 }
 
 -- Soglie per lo stato del veicolo (valori inclusivi: >= value -> stato)
@@ -306,7 +318,7 @@ Config.Language = {
     ["stop_arrived_description"] = "Parcheggia il bus dove indicato e attendi.",
     ["stop_arrived_soundEffect"] = "",
 
-    ["stop_forced_unload_pending"] = "Fermata prenotata: attendi che i passeggeri scendano prima di procedere.",
+    ["stop_forced_unload_pending"] = "Fermata prenotata: apri le porte per far scendere i passeggeri.",
     ["stop_waiting"] = "%s passeggeri in attesa alla fermata. Avvicinati e premi [E] o [H] per farli salire.",
 
     ["bus_full"] = "Bus pieno! I passeggeri scenderanno alla prossima fermata...",
@@ -317,7 +329,7 @@ Config.Language = {
     ["passenger_unloading_soundEffect"] = "",
 
     ["passenger_loading"] = "Passeggeri in salita...",
-    ["passenger_startloading"] = "Premi [E] o [H] per far salire i passeggeri",
+    ["passenger_startloading"] = "Apri le porte del bus per far salire i passeggeri.",
     ["passenger_unloaded"] = "Passeggero sceso. Rimasti: %s",
     ["passengers_unloaded"] = "%s passeggeri scesi. Passeggeri rimanenti: %s",
 
@@ -359,12 +371,37 @@ Config.Language = {
     ["booked_stop_scheduled_description"] = "Uno o più passeggeri scenderanno alla prossima fermata.",
     ["booked_stop_scheduled_soundEffect"] = "campanello_bus.mp3",
 
+    ["doors_open_title"] = "Hai aperto le porte",
+    ["doors_open_description"] = "Attendi che i passeggeri salgano/scendano.",
+    ["doors_close_title"] = "Hai chiuso le porte",
+    ["doors_close_description"] = "Procedi alla prossima fermata.",
+    ["doors_open_soundEffect"] = "porte_bus.mp3",
+    ["doors_close_soundEffect"] = "porte_bus.mp3",
+    ["doors_moving_title"] = "Non puoi aprire le porte in movimento!",
+    ["doors_moving_description"] = "Fermati completamente per aprire le porte.",
+    ["doors_moving_soundEffect"] = "",
+    ["doors_auto_closed_title"] = "",
+    ["doors_auto_closed_description"] = "",
+    ["doors_auto_closed_soundEffect"] = "",
+
+    ["temp_hot_title"] = "Fa caldo nel bus!",
+    ["temp_hot_description"] = "I passeggeri hanno caldo! Accendi l'aria condizionata.",
+    ["temp_hot_soundEffect"] = "",
+
+    ["temp_cold_title"] = "Fa freddo nel bus!",
+    ["temp_cold_description"] = "I passeggeri hanno freddo! Accendi il riscaldamento.",
+    ["temp_cold_soundEffect"] = "",
+
     ["performing_booked_stop_title"] = "Rimani fermo",
     ["performing_booked_stop_description"] = "I passeggeri che hanno prenotato la fermata stanno scendendo",
     ["performing_booked_stop_soundEffect"] = "",
     ["MF_passengers_failed_title"] = "Missione Fallita",
     ["MF_passengers_failed_description"] = "I passeggeri sono troppo insoddisfatti.",
     ["MF_passengers_failed_soundEffect"] = "",
+
+    ["last_leg_open_title"] = "Ultima fermata!",
+    ["last_leg_open_description"] = "Apri le porte per far scendere tutti i passeggeri.",
+    ["last_leg_open_soundEffect"] = "",
 
     ["bus_overspeed_title"] = "Guida più lentamente!",
     ["bus_overspeed_description"] = "I passeggeri si stanno spaventando a causa della tua guida spericolata.",

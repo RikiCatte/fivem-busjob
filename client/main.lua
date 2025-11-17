@@ -26,7 +26,19 @@ local BusJob = {
     stopTimerActive = false,
     timerThreadRunning = false,
     lastUnloadTime = 0,
+    -- UI / climate state
+    acPowered = false,
+    acMode = nil, -- 'cold' | 'warm' | nil
+    internalTemp = 22.0,
+    doorsOpen = false,
+    uiOpen = false,
+    uiFocused = false,
+    lastDoorNotify = 0,
+    lastDoorAutoClose = 0,
 }
+
+-- local control used to force doors open while player stays in vehicle
+local forceopen = true
 
 -- helper: calcola il tempo tra due fermate e aggiorna BusJob.stopTimeMax/Left
 local function RecalculateTimeBetweenStops(fromIndex, toIndex, avgSpeed, bonus)
@@ -130,6 +142,57 @@ local function PlayLangNotify(titleKey, descKey, soundKeyConfigKey, ntype, durat
     end
 end
 
+-- chiudi tutte le porte, ferma il 'force open' e sync con NUI
+local function CloseDoorsAndSyncUI(reason)
+    local veh = BusJob.vehicle
+    if not veh or not DoesEntityExist(veh) then
+        return
+    end
+    if not BusJob.doorsOpen then
+        return
+    end
+
+    -- interrompe il thread che tiene aperte le porte
+    forceopen = false
+
+    for d = 0, 3 do
+        SetVehicleDoorShut(veh, d, false)
+    end
+
+    BusJob.doorsOpen = false
+    SendNUIMessage({ action = "set", doorsOpen = false })
+
+    local now = GetGameTimer()
+    if not BusJob.lastDoorAutoClose or (now - BusJob.lastDoorAutoClose) > 4000 then
+        BusJob.lastDoorAutoClose = now
+        PlayLangNotify("doors_auto_closed_title", "doors_auto_closed_description", "doors_auto_closed_soundEffect", "inform", 4000)
+    end
+end
+
+-- helper: controlla se le porte del veicolo sono fisicamente aperte
+local function AreDoorsPhysicallyOpen(veh)
+    if not veh or not DoesEntityExist(veh) then
+        return false
+    end
+    for d = 0, 3 do
+        if GetVehicleDoorAngleRatio(veh, d) > 0.1 then
+            return true
+        end
+    end
+    return false
+end
+
+-- helper: converte la temperatura motore (°C) in effetto sulla cabina (°C)
+local function CabinHeatFromEngineTemp(engineC)
+    if not engineC or engineC ~= engineC then return 0.0 end
+    local base = 85.0                     -- °C regime normale
+    local delta = engineC - base
+    local effect = delta * 0.06           -- 10°C -> ~0.6°C in cabina
+    if effect > 6.0 then effect = 6.0 end
+    if effect < -2.0 then effect = -2.0 end
+    return effect
+end
+
 -- Helper: resetta lo stato BusJob
 local function ResetBusJob()
     return {
@@ -220,6 +283,7 @@ local function StartOrResumeStopTimer()
 end
 
 -- esegui lo scarico forzato fino a `toUnload` passeggeri dall'autobus (con iterazione all'indietro sicura).
+-- garantisce che le porte siano aperte prima di scaricare i ped e sincronizza la UI
 function ForceUnloadPeds(toUnload)
     if not toUnload or toUnload <= 0 then
         return
@@ -230,14 +294,38 @@ function ForceUnloadPeds(toUnload)
         return
     end
 
+    -- non scaricare in movimento
+    local speed = GetEntitySpeed(vehicle) or 0.0
+    if speed > 0.5 then
+        return
+    end
+
+    -- apri porte se chiuse e sincronizza UI
+    if not BusJob.doorsOpen then
+        BusJob.doorsOpen = true
+        SendNUIMessage({ action = "set", doorsOpen = true })
+        for d = 0, 3 do
+            SetVehicleDoorOpen(vehicle, d, false, true)
+        end
+        -- mantieni aperte mentre scarichi
+        forceopen = true
+        Citizen.CreateThread(function()
+            while forceopen and BusJob.loadingPeds do
+                for d = 0, 3 do
+                    SetVehicleDoorOpen(vehicle, d, false, false)
+                end
+                Citizen.Wait(50)
+            end
+        end)
+    end
+
     BusJob.lastUnloadTime = GetGameTimer()
     BusJob.loadingPeds = true
     BusJob.stopTimerActive = false
     FreezeEntityPosition(vehicle, true)
 
     Citizen.CreateThread(function()
-        local unloadedCount = 0
-        local completed = 0
+        local unloadedCount, completed = 0, 0
         local toRemove = {}
 
         -- iterazione sicura all’indietro
@@ -245,9 +333,7 @@ function ForceUnloadPeds(toUnload)
             if unloadedCount >= toUnload then
                 break
             end
-
             local pedData = BusJob.activePeds[i]
-
             if pedData and pedData.ped and DoesEntityExist(pedData.ped) then
                 local ped = pedData.ped
                 SetBlockingOfNonTemporaryEvents(ped, false)
@@ -263,13 +349,26 @@ function ForceUnloadPeds(toUnload)
                         DeleteEntity(ped)
                     end
                     completed = completed + 1
-
                     if completed >= unloadedCount then
                         BusJob.loadingPeds = false
                         FreezeEntityPosition(vehicle, false)
-                        BusJob.stopTimerActive = true
-                        if StartOrResumeStopTimer then
-                            StartOrResumeStopTimer()
+
+                        -- non riattivare subito il timer se possiamo caricare
+                        local canAutoload = BusJob.waitingPeds and #BusJob.waitingPeds > 0 and (GetEntitySpeed(vehicle) or 0.0) <= 0.5 and BusJob.doorsOpen and AreDoorsPhysicallyOpen(vehicle)
+
+                        if canAutoload then
+                            forceopen = false
+                            Citizen.SetTimeout(200, function()
+                                if not BusJob.loadingPeds then
+                                    StartLoadingPassengers()
+                                end
+                            end)
+                        else
+                            -- riprendi normalmente il timer tratta
+                            BusJob.stopTimerActive = true
+                            if StartOrResumeStopTimer then
+                                StartOrResumeStopTimer()
+                            end
                         end
                     end
                 end)
@@ -278,22 +377,11 @@ function ForceUnloadPeds(toUnload)
             end
         end
 
-        -- rimuovi dagli attivi in base agli indici raccolti (in ordine già decrescente)
+        -- rimuovi dagli attivi
         for idx = 1, #toRemove do
             local remIndex = toRemove[idx]
-
             if remIndex and BusJob.activePeds[remIndex] then
                 table.remove(BusJob.activePeds, remIndex)
-            end
-        end
-
-        if unloadedCount == 0 then
-            BusJob.loadingPeds = false
-            FreezeEntityPosition(vehicle, false)
-            BusJob.stopTimerActive = true
-
-            if StartOrResumeStopTimer then
-                StartOrResumeStopTimer()
             end
         end
 
@@ -412,8 +500,184 @@ end
 
 RegisterNUICallback("closeUI", function(data, cb)
     SetNuiFocus(false, false)
+    BusJob.uiFocused = false
     cb("ok")
 end)
+
+-- NUI callback for actions from the custom climate UI
+RegisterNUICallback("ui_action", function(data, cb)
+    if not data or not data.type then
+        cb("ok")
+        return
+    end
+
+    if data.type == "doors" then
+        BusJob.doorsOpen = data.open and true or false
+
+        local veh = BusJob.vehicle
+        if veh and DoesEntityExist(veh) then
+            if GetEntitySpeed(veh) > 0.5 then
+                PlayLangNotify("doors_moving_title", "doors_moving_description", "doors_moving_soundEffect", "warning", 6000)
+                BusJob.doorsOpen = false
+                SendNUIMessage({ action = "set", doorsOpen = false })
+                cb("ok")
+                return
+            end
+
+            if BusJob.doorsOpen then
+                PlayLangNotify("doors_open_title", "doors_open_description", "doors_open_soundEffect", "inform", 6000)
+                for d = 0, 3 do
+                    SetVehicleDoorOpen(veh, d, false, true)
+                end
+                forceopen = true
+                Citizen.CreateThread(function()
+                    while forceopen and IsPedInAnyVehicle(PlayerPedId(), false) and DoesEntityExist(veh) do
+                        for d = 0, 3 do
+                            SetVehicleDoorOpen(veh, d, false, false)
+                        end
+                        Citizen.Wait(50)
+                    end
+                end)
+            else
+                forceopen = false
+                for d = 0, 3 do
+                    SetVehicleDoorShut(veh, d, false)
+                end
+                PlayLangNotify("doors_close_title", "doors_close_description", "doors_close_soundEffect", "inform", 6000)
+            end
+        end
+
+        -- fermata: scarico/carico condizionato
+        Citizen.CreateThread(function()
+            if not BusJob or not BusJob.active then
+                return
+            end
+
+            local veh = BusJob.vehicle
+            if not veh or not DoesEntityExist(veh) then
+                return
+            end
+            local playerPed = PlayerPedId()
+            if GetPedInVehicleSeat(veh, -1) ~= playerPed then
+                return
+            end
+            if (GetEntitySpeed(veh) or 0.0) > 0.5 then
+                return
+            end
+
+            local nextStopIndex = (BusJob.currentStop or 0) + 1
+            if not BusJob.route or not Config.Stops[BusJob.route] or nextStopIndex > (BusJob.totalStops or 0) then
+                if BusJob.doorsOpen and BusJob.waitingPeds and #BusJob.waitingPeds > 0 then
+                    StartLoadingPassengers()
+                end
+                return
+            end
+
+            local nextStop = Config.Stops[BusJob.route][nextStopIndex]
+            local stopCoords = GetStopWorldCoords(nextStop)
+            if not stopCoords then
+                return
+            end
+
+            -- distanza calcolata dalla porta anteriore
+            local doorPos = GetOffsetFromEntityInWorldCoords(veh, 0.0, 2.0, 0.0)
+            local doorDist = #(doorPos - stopCoords)
+            local nearStop = doorDist < 20.0
+
+            -- penultima fermata: porte aperte -> scarico totale
+            local isLastLeg = (nextStopIndex == (BusJob.totalStops or 0) - 1)
+            if BusJob.doorsOpen and isLastLeg and nearStop and (BusJob.passengers or 0) > 0 then
+                PlayLangNotify("last_leg_open_title", "last_leg_open_description", "last_leg_open_soundEffect", "info", 6000)
+                UnloadAllPassengers()
+                return
+            end
+
+            -- fermata prenotata: prima liberare posti, poi (se restano) caricare
+            local pending = BusJob.pendingSpawn
+            if BusJob.doorsOpen and pending and pending.stopIndex == nextStopIndex and nearStop then
+                local spawnCount = pending.spawned or pending.pedCount or 0
+                local availableSeats = (BusJob.maxPassengers or 0) - (BusJob.passengers or 0)
+                local seatsNeeded = math.max(0, (spawnCount or 0) - (availableSeats or 0))
+                if seatsNeeded > 0 then
+                    PlayLangNotify("performing_booked_stop_title", "performing_booked_stop_description", "performing_booked_stop_soundEffect", "info", 6000)
+                    BusJob.pendingSpawn = nil
+                    BusJob.pendingForcedUnload = false
+                    ForceUnloadPeds(seatsNeeded)
+                    Citizen.CreateThread(function()
+                        local t0 = GetGameTimer()
+                        while BusJob.loadingPeds and (GetGameTimer() - t0) < 15000 do
+                            Citizen.Wait(200)
+                        end
+                        if BusJob.waitingPeds and #BusJob.waitingPeds > 0 then
+                            StartLoadingPassengers()
+                        end
+                    end)
+                    return
+                end
+            end
+
+            -- carico standard
+            if BusJob.doorsOpen and nearStop and BusJob.waitingPeds and #BusJob.waitingPeds > 0 and not BusJob.loadingPeds then
+                StartLoadingPassengers()
+            end
+        end)
+
+        cb("ok")
+        return
+    end
+
+    if data.type == "power" then
+        BusJob.acPowered = data.on and true or false
+    elseif data.type == "mode" then
+        BusJob.acMode = data.mode
+    elseif data.type == "temp" then
+        BusJob.internalTemp = tonumber(data.value) or BusJob.internalTemp
+    end
+
+    cb("ok")
+end)
+
+local function CanOpenUI()
+    local ped = PlayerPedId()
+    if not BusJob.active then
+        return false
+    end
+    if not BusJob.vehicle or not DoesEntityExist(BusJob.vehicle) then
+        return false
+    end
+    if GetPedInVehicleSeat(BusJob.vehicle, -1) ~= ped then -- require driver
+        return false
+    end
+    return true
+end
+
+local function EnsureClimateVisible()
+    if not BusJob.uiOpen then
+        BusJob.uiOpen = true
+        SendNUIMessage({
+            action = "show",
+            powered = BusJob.acPowered,
+            doorsOpen = BusJob.doorsOpen,
+            mode = BusJob.acMode,
+            temp = BusJob.internalTemp,
+        })
+        SendNUIMessage({ action = "helper", show = true })
+    end
+end
+
+RegisterCommand("busui_focus", function()
+    if not CanOpenUI() then
+        return
+    end
+    EnsureClimateVisible()
+    local newFocus = not (BusJob.uiFocused or false)
+    SetNuiFocus(newFocus, newFocus)
+    SetNuiFocusKeepInput(true)
+    BusJob.uiFocused = newFocus
+end, false)
+
+-- key mapping configurabile con default 'o'
+RegisterKeyMapping("busui_focus", "Toggle focus Bus UI Clima", "keyboard", "o")
 
 RegisterNUICallback("acceptMission", function(data, cb)
     StartBusMission(data.missionId)
@@ -437,6 +701,59 @@ RegisterCommand("busui", function()
         OpenBusJobRouteUI()
     end
 end, false)
+
+RegisterCommand("stopbustimer", function()
+    BusJob.stopTimerActive = false
+    if StartOrResumeStopTimer then
+        StartOrResumeStopTimer()
+    end
+    return
+end, false)
+
+RegisterCommand("startbustimer", function()
+    BusJob.stopTimerActive = true
+    if StartOrResumeStopTimer then
+        StartOrResumeStopTimer()
+    end
+    return
+end, false)
+
+-- apre e chiude automaticamente l'UI del clima quando il giocatore entra/esce dal veicolo assegnato durante una missione attiva
+Citizen.CreateThread(function()
+    local wasInVehicle = false
+    while true do
+        Citizen.Wait(500)
+        if BusJob and BusJob.active and BusJob.vehicle and DoesEntityExist(BusJob.vehicle) then
+            local playerPed = PlayerPedId()
+            local isDriver = (GetPedInVehicleSeat(BusJob.vehicle, -1) == playerPed)
+            local inVehicle = IsPedInVehicle(playerPed, BusJob.vehicle, true)
+
+            -- se il giocatore è guidatore, è nel veicolo e l'UI non è aperta -> apri
+            if isDriver and inVehicle and not BusJob.uiOpen then
+                BusJob.uiOpen = true
+                SendNUIMessage({ action = "show", powered = BusJob.acPowered, doorsOpen = BusJob.doorsOpen, mode = BusJob.acMode, temp = BusJob.internalTemp })
+                -- SetNuiFocus(false, false)
+                SetNuiFocus(true, true)
+                SetNuiFocusKeepInput(true)
+            end
+
+            -- se il giocatore non è più guidatore o è uscito dal veicolo e l'UI è aperta -> chiudi
+            if (not inVehicle or not isDriver) and BusJob.uiOpen then
+                BusJob.uiOpen = false
+                BusJob.uiFocused = false
+                SetNuiFocus(false, false)
+                SendNUIMessage({ action = "hide" })
+            end
+        else
+            -- se la missione non è attiva l'UI deve essere chiusa
+            if BusJob.uiOpen then
+                BusJob.uiOpen = false
+                SetNuiFocus(false, false)
+                SendNUIMessage({ action = "hide" })
+            end
+        end
+    end
+end)
 
 AddEventHandler("onClientResourceStart", function(resourceName)
     if resourceName ~= GetCurrentResourceName() then
@@ -504,6 +821,23 @@ function StartLoadingPassengers()
         BusJob.stopTimerActive = false
         local vehicle = BusJob.vehicle
         FreezeEntityPosition(vehicle, true)
+
+        -- richiede che le porte siano aperte tramite UI prima di caricare
+        local arrivalTime = GetGameTimer()
+        local waited = 0
+        while not BusJob.doorsOpen and waited < 5000 do
+            Citizen.Wait(250)
+            waited = GetGameTimer() - arrivalTime
+        end
+        if not BusJob.doorsOpen then
+            BusJob.loadingPeds = false
+            FreezeEntityPosition(vehicle, false)
+            BusJob.stopTimerActive = true
+            if StartOrResumeStopTimer then
+                StartOrResumeStopTimer()
+            end
+            return
+        end
 
         local nextStopIndex = BusJob.currentStop + 1
         local availableSeats = BusJob.maxPassengers - BusJob.passengers
@@ -620,6 +954,17 @@ function UnloadPassengers()
 
     BusJob.loadingPeds = true
 
+    -- richiede porte aperte prima di scaricare (solo scarico non prenotato)
+    local arrivalTime = GetGameTimer()
+    local waited = 0
+    while not BusJob.doorsOpen and waited < 5000 do
+        Citizen.Wait(250)
+        waited = GetGameTimer() - arrivalTime
+    end
+    if not BusJob.doorsOpen then
+        return
+    end
+
     FreezeEntityPosition(vehicle, true)
     BusJob.stopTimerActive = false
 
@@ -711,7 +1056,6 @@ function UnloadAllPassengers()
     end
 
     BusJob.lastUnloadTime = GetGameTimer()
-
     local vehicle = BusJob.vehicle
     local speed = GetEntitySpeed(vehicle)
     if speed > 0.5 then
@@ -719,6 +1063,19 @@ function UnloadAllPassengers()
     end
 
     BusJob.loadingPeds = true
+
+    -- richiede porte aperte prima di scaricare tutti
+    local arrivalTime = GetGameTimer()
+    local waited = 0
+    while not BusJob.doorsOpen and waited < 5000 do
+        Citizen.Wait(250)
+        waited = GetGameTimer() - arrivalTime
+    end
+    if not BusJob.doorsOpen then
+        BusJob.loadingPeds = false
+        return
+    end
+
     FreezeEntityPosition(vehicle, true)
     BusJob.stopTimerActive = false
 
@@ -749,20 +1106,8 @@ function UnloadAllPassengers()
             end
         end
 
+        -- azzera conteggio passeggeri e rimuovi i ped attivi
         BusJob.passengers = 0
-
-        SendNUIMessage({
-            type = "updateRoute",
-            data = {
-                currentStop = BusJob.currentStop,
-                totalStops = BusJob.totalStops,
-                nextStop = GetStopName(BusJob.route, BusJob.currentStop + 1),
-                passengers = BusJob.passengers,
-                maxPassengers = BusJob.maxPassengers,
-                passengerState = BusJob.satisfaction,
-            },
-        })
-
         for i = #pedsToRemove, 1, -1 do
             local index = pedsToRemove[i]
             if index and BusJob.activePeds[index] then
@@ -772,10 +1117,42 @@ function UnloadAllPassengers()
 
         FreezeEntityPosition(vehicle, false)
         BusJob.loadingPeds = false
-        BusJob.stopTimerActive = true
-        if StartOrResumeStopTimer then
-            StartOrResumeStopTimer()
+
+        -- se siamo alla penultima fermata, avanza alla successiva (capolinea)
+        local nextStopIndex = BusJob.currentStop + 1
+        local isLastLeg = (nextStopIndex == BusJob.totalStops - 1)
+
+        if isLastLeg then
+            -- marca la penultima come completata
+            BusJob.currentStop = nextStopIndex
+
+            -- aggiorna blip/route verso capolinea e timer
+            UpdateNextBlipAndCheckpoint()
+            if BusJob.currentStop < BusJob.totalStops then
+                RecalculateTimeBetweenStops(BusJob.currentStop, BusJob.currentStop + 1)
+                BusJob.stopTimerActive = true
+                StartOrResumeStopTimer()
+            end
+        else
+            -- comportamento standard fuori dall’ultima tratta
+            BusJob.stopTimerActive = true
+            if StartOrResumeStopTimer then
+                StartOrResumeStopTimer()
+            end
         end
+
+        -- sync UI percorso
+        SendNUIMessage({
+            type = "updateRoute",
+            data = {
+                currentStop   = BusJob.currentStop,
+                totalStops    = BusJob.totalStops,
+                nextStop      = GetStopName(BusJob.route, BusJob.currentStop + 1),
+                passengers    = BusJob.passengers,
+                maxPassengers = BusJob.maxPassengers,
+                passengerState= BusJob.satisfaction,
+            },
+        })
     end)
 end
 
@@ -881,6 +1258,123 @@ function GetAvailableMissions(playerLevel)
 
     return missions
 end
+
+-- simulazione della temperatura interna: usa temperatura motore reale + passeggeri + A/C
+-- Helper: effetto del motore sulla cabina
+local function CabinHeatFromEngineTemp(engineC)
+    if not engineC or engineC ~= engineC then return 0.0 end  -- NaN guard
+    local base = 85.0                     -- °C regime normale
+    local delta = engineC - base
+    local effect = delta * 0.06           -- 10°C -> ~0.6°C in cabina
+    if effect > 6.0 then effect = 6.0 end -- clamp max impatto
+    if effect < -2.0 then effect = -2.0 end
+    return effect
+end
+
+-- simulazione della temperatura interna + penalità soddisfazione
+Citizen.CreateThread(function()
+    BusJob._lastTempComplain = BusJob._lastTempComplain or 0
+
+    while true do
+        local tickMs = (Config.Climate and Config.Climate.tickMs) or 5000
+        Citizen.Wait(tickMs)
+
+        if BusJob and BusJob.active and BusJob.vehicle and DoesEntityExist(BusJob.vehicle) and Config.Climate.enabled then
+            local hour = GetClockHours()
+            local baseAmbient = (hour >= 6 and hour < 18) and 22.0 or 15.0
+
+            -- temperatura motore nativa (fallback su health se 0)
+            local engineC = GetVehicleEngineTemperature(BusJob.vehicle) or 0.0
+            if engineC <= 0.0 then
+                local health = GetVehicleEngineHealth(BusJob.vehicle) or 1000.0
+                engineC = 60.0 + (1000.0 - health) * 0.05
+            end
+            local engineEffect = CabinHeatFromEngineTemp(engineC)
+
+            -- calore "generato" dai passeggeri
+            local paxEffect = 0.0
+            if BusJob.passengers and BusJob.passengers > 0 then
+                paxEffect = math.min(6.0, BusJob.passengers * 0.5)
+            end
+
+            -- effetto A/C
+            local acEffect = 0.0
+            if BusJob.acPowered then
+                if BusJob.acMode == "cold" then
+                    acEffect = -3.0
+                elseif BusJob.acMode == "warm" then
+                    acEffect = 3.0
+                end
+            end
+
+            -- target e easing verso il target
+            local target = baseAmbient + engineEffect + paxEffect + acEffect
+            local current = BusJob.internalTemp or 22.0
+            local diff    = target - current
+            local step    = math.max(0.1, math.min(1.2, math.abs(diff) * 0.2))
+            if diff > 0 then current = current + step
+            elseif diff < 0 then current = current - step end
+
+            BusJob.internalTemp = math.floor(current * 10 + 0.5) / 10
+
+            -- penalità soddisfazione proporzionale ai gradi fuori range
+            if BusJob.passengers and BusJob.passengers > 0 then
+                local minC = (Config.Climate and Config.Climate.comfortMin) or 19.0
+                local maxC = (Config.Climate and Config.Climate.comfortMax) or 25.0
+                local perDeg = (Config.Climate and Config.Climate.decayPerDegree) or 1.2
+                local maxTick = (Config.Climate and Config.Climate.maxDecayPerTick) or 8
+                local t = BusJob.internalTemp or 22.0
+
+                local deltaOut = 0.0
+                if t < minC then deltaOut = (minC - t)
+                elseif t > maxC then deltaOut = (t - maxC) end
+
+                if deltaOut > 0.0 then
+                    local decay = math.min(maxTick, math.floor(deltaOut * perDeg + 0.5))
+                    BusJob.satisfaction = math.max(0, (BusJob.satisfaction or 100) - decay)
+
+                    -- notifica opzionale, rate-limited
+                    local now = GetGameTimer()
+                    local wantNotify = not Config.Climate or Config.Climate.notify ~= false
+                    local cd = (Config.Climate and Config.Climate.notifyCooldownMs) or 12000
+                    if wantNotify and (now - (BusJob._lastTempComplain or 0)) >= cd then
+                        if t > maxC then
+                            PlayLangNotify("temp_hot_title", "temp_hot_description", "temp_hot_soundEffect", "warning", 4000)
+                        else
+                            PlayLangNotify("temp_cold_title", "temp_cold_description", "temp_cold_soundEffect", "warning", 4000)
+                        end
+                        BusJob._lastTempComplain = now
+                    end
+
+                    -- aggiorna route UI con nuovo passengerState
+                    SendNUIMessage({
+                        type = "updateRoute",
+                        data = {
+                            currentStop   = BusJob.currentStop,
+                            totalStops    = BusJob.totalStops,
+                            nextStop      = GetStopName(BusJob.route, BusJob.currentStop + 1),
+                            passengers    = BusJob.passengers,
+                            maxPassengers = BusJob.maxPassengers,
+                            passengerState= BusJob.satisfaction,
+                        },
+                    })
+                end
+            end
+
+            -- Sync stato clima nella NUI
+            SendNUIMessage({
+                type = "set",
+                action = "set",
+                powered = BusJob.acPowered,
+                doorsOpen = BusJob.doorsOpen,
+                mode = BusJob.acMode,
+                temp = BusJob.internalTemp
+            })
+        else
+            Citizen.Wait(2000)
+        end
+    end
+end)
 
 RegisterCommand("stopATAC", function()
     if BusJob.active then
@@ -1008,7 +1502,7 @@ function CheckNextStop()
         local stopCoords = GetStopWorldCoords(nextStop)
         local distance = #(playerCoords - stopCoords)
 
-        -- gestione delle ultime due fermate (penultima/ultima)
+        -- gestione ultime due fermate (penultima/ultima)
         if nextStopIndex >= BusJob.totalStops - 1 then
             if distance < 12.0 and not BusJob.loadingPeds and BusJob.passengers > 0 then
                 local speed = GetEntitySpeed(BusJob.vehicle)
@@ -1016,40 +1510,57 @@ function CheckNextStop()
                     PlayLangNotify("stop_bus_title", "stop_bus_description", "stop_bus_soundEffect", "info", 6000)
                     return
                 end
-                PlayLangNotify("passenger_unloading_title", "passenger_unloading_description", "passenger_unloading_soundEffect", "info", 6000)
 
+                -- PENULTIMA/ULTIMA: lo scarico deve essere garantito prima di avanzare
+                -- 1) assicurarsi che le porte siano aperte e sincronizza la UI
+                if not BusJob.doorsOpen then
+                    BusJob.doorsOpen = true
+                    SendNUIMessage({ action = "set", doorsOpen = true })
+                    local veh = BusJob.vehicle
+                    if veh and DoesEntityExist(veh) then
+                        for d = 0, 3 do
+                            SetVehicleDoorOpen(veh, d, false, true)
+                        end
+                    end
+                end
+
+                -- 2) avvia lo scarico totale
+                PlayLangNotify("passenger_unloading_title", "passenger_unloading_description", "passenger_unloading_soundEffect", "info", 6000)
                 UnloadAllPassengers()
 
-                if nextStopIndex == BusJob.totalStops - 1 then
-                    BusJob.currentStop = nextStopIndex
-                    UpdateNextBlipAndCheckpoint()
-                    SendNUIMessage({
-                        type = "updateRoute",
-                        data = {
-                            currentStop = BusJob.currentStop,
-                            totalStops = BusJob.totalStops,
-                            nextStop = GetLang("parking_stop"),
-                            passengers = BusJob.passengers,
-                            maxPassengers = BusJob.maxPassengers,
-                            passengerState = BusJob.satisfaction,
-                        },
-                    })
+                -- 3) attendi completamento (o timeout) prima di avanzare
+                local t0 = GetGameTimer()
+                while (BusJob.loadingPeds or BusJob.passengers > 0) and (GetGameTimer() - t0) < 12000 do
+                    Citizen.Wait(200)
+                end
 
-                    PlayLangNotify("heading_to_parking_title", "heading_to_parking_description", "heading_to_parking_soundEffect", "info", 6000)
+                -- se ancora ci sono passeggeri, non avanzare e ricordare di aprire porte
+                if BusJob.passengers > 0 then
+                    PlayLangNotify("open_doors_title", "open_doors_description", "open_doors_soundEffect", "warning", 6000)
+                    return
+                end
 
-                    RecalculateTimeBetweenStops(BusJob.currentStop, BusJob.currentStop + 1)
-                    BusJob.stopTimerActive = true
-                    StartOrResumeStopTimer()
+                if nextStopIndex == (BusJob.totalStops - 1) and BusJob.passengers > 0 and not BusJob.loadingPeds then
+                    local nextName = GetStopName(BusJob.route, nextStopIndex)
+
+                    PlayLangNotify("last_leg_open_title", "last_leg_open_description", "last_leg_open_soundEffect", "info", 8000)
+                    Citizen.CreateThread(function()
+                        local t0 = GetGameTimer()
+                        while (GetGameTimer() - t0) < 15000 do
+                            if BusJob.doorsOpen then
+                                UnloadAllPassengers()
+                                return
+                            end
+                            Citizen.Wait(200)
+                        end
+                    end)
                 end
                 return
             end
 
+            -- capolinea: completamento missione
             if nextStopIndex == BusJob.totalStops and distance < 50.0 then
-                local speed = GetEntitySpeed(BusJob.vehicle)
-                if speed > 0.5 then
-                    PlayLangNotify("stop_arrived_title", "stop_arrived_description", "stop_arrived_soundEffect", "info", 6000)
-                    return
-                end
+                PlayLangNotify("stop_arrived_title", "stop_arrived_description", "stop_arrived_soundEffect", "info", 6000)
 
                 CompleteMission()
                 return
@@ -1058,7 +1569,7 @@ function CheckNextStop()
             return
         end
 
-        -- pre-spawna i peds se c'è uno scarico prenotato in arrivo
+        -- pre-spawn per fermata prenotata
         if BusJob.pendingForcedUnload and BusJob.pendingSpawn and #BusJob.waitingPeds == 0 and not BusJob.loadingPeds then
             if distance < (Config.NPCSpawnDistance or 15.0) then
                 local pending = BusJob.pendingSpawn
@@ -1069,37 +1580,35 @@ function CheckNextStop()
                         pending.spawned = spawned or 0
                     end
                 else
+                    -- già spawnati
                 end
             end
         end
 
-        -- spawna i peds alla fermata se ancora non ci sono
+        -- spawn peds standard
         if distance < Config.NPCSpawnDistance and #BusJob.waitingPeds == 0 and not BusJob.loadingPeds then
             if nextStopIndex < BusJob.totalStops - 1 then
                 CreateWaitingPedsAtStop(nextStop, nextStopIndex)
             end
         end
 
-        -- arrivo alla fermata
+        -- arrivo fermata (non ultime due tratte)
         if distance < 12.0 and not BusJob.loadingPeds then
             local speed = GetEntitySpeed(BusJob.vehicle)
             if speed > 0.5 then
                 PlayLangNotify("stop_bus_title", "stop_bus_description", "stop_bus_soundEffect", "info", 6000)
-
                 return
             end
 
-            -- fermata prenotata: usa porta anteriore come punto di riferimento
+            -- fermata prenotata
             if BusJob.pendingForcedUnload then
                 local vehCoords = DoesEntityExist(BusJob.vehicle) and GetEntityCoords(BusJob.vehicle) or GetEntityCoords(PlayerPedId())
                 local stopWorld = GetStopWorldCoords(nextStop)
                 local doorPos = DoesEntityExist(BusJob.vehicle) and GetOffsetFromEntityInWorldCoords(BusJob.vehicle, 0.0, 2.0, 0.0) or vehCoords
                 local vehDist = stopWorld and #(doorPos - stopWorld) or 9999.0
                 local arrivedThreshold = 10.0
-
                 if vehDist <= arrivedThreshold then
                     BusJob.pendingForcedUnload = false
-
                     if BusJob.pendingSpawn and BusJob.pendingSpawn.stop then
                         local pending = BusJob.pendingSpawn
                         local spawnCount = pending.spawned
@@ -1108,31 +1617,38 @@ function CheckNextStop()
                             spawnCount = SpawnWaitingPeds(pending.stop, spawnCount)
                         end
                         BusJob.pendingSpawn = nil
-
                         local availableSeatsAfterSpawn = BusJob.maxPassengers - BusJob.passengers
                         local seatsNeeded = math.max(0, (spawnCount or 0) - (availableSeatsAfterSpawn or 0))
-
                         if seatsNeeded > 0 then
                             PlayLangNotify("performing_booked_stop_title", "performing_booked_stop_description", "performing_booked_stop_soundEffect", "info", 6000)
-
                             ForceUnloadPeds(seatsNeeded)
                         end
                     else
                         PlayLangNotify("performing_booked_stop_title", "performing_booked_stop_description", "performing_booked_stop_soundEffect", "info", 6000)
-
                         CreateWaitingPedsAtStop(nextStop, nextStopIndex)
                     end
-
                     return
                 end
+                -- reminder ad aprire le porte se non lo fai entro 5s
+                Citizen.CreateThread(function()
+                    local start = GetGameTimer()
+                    while GetGameTimer() - start < 5000 do
+                        if BusJob.doorsOpen then
+                            return
+                        end
+                        Citizen.Wait(200)
+                    end
+                    if not BusJob.doorsOpen then
+                        PlayLangNotify("open_doors_title", "open_doors_description", "open_doors_soundEffect", "warning", 6000)
+                    end
+                end)
             end
 
-            -- nessuna fermata prenotata -> logica standard (NO auto-unload nelle intermedie)
+            -- nessuna prenotata -> logica standard
             if BusJob.passengers > 0 then
                 local isLastLeg = (nextStopIndex >= BusJob.totalStops - 1)
                 if isLastLeg then
                     PlayLangNotify("passenger_unloading_title", "passenger_unloading_description", "passenger_unloading_soundEffect", "info", 6000)
-
                     local now = GetGameTimer()
                     if not BusJob.lastUnloadTime or (now - BusJob.lastUnloadTime > 5000) then
                         BusJob.lastUnloadTime = now
@@ -1148,7 +1664,6 @@ function CheckNextStop()
                 if availableSeats > 0 then
                     CreateWaitingPedsAtStop(nextStop, nextStopIndex)
                 else
-                    -- se qua arriva pieno senza pending, evita scarico automatico nelle intermedie
                     local isLastLeg = (nextStopIndex >= BusJob.totalStops - 1)
                     if isLastLeg then
                         local now2 = GetGameTimer()
@@ -1391,6 +1906,22 @@ function DrawBusHelper(text)
     EndTextCommandDisplayHelp(0, false, true, -1)
 end
 
+-- chiusura automatica porte se il bus parte con porte aperte
+Citizen.CreateThread(function()
+    local SPEED_LIMIT = 0.5
+    while true do
+        if BusJob.active and BusJob.vehicle and DoesEntityExist(BusJob.vehicle) and BusJob.doorsOpen then
+            local speed = GetEntitySpeed(BusJob.vehicle) or 0.0
+            if speed > SPEED_LIMIT then
+                CloseDoorsAndSyncUI("moving")
+            end
+            Citizen.Wait(150)
+        else
+            Citizen.Wait(2000)
+        end
+    end
+end)
+
 Citizen.CreateThread(function()
     local lastHealth = nil
     local healthPenalty = 0
@@ -1470,7 +2001,6 @@ Citizen.CreateThread(function()
 
                                         -- aggiorna cooldown per quel ped
                                         pedData._lastPanic = now
-
                                     end
                                 end
                             end
@@ -1569,6 +2099,15 @@ Citizen.CreateThread(function()
                                 -- questo evita di bypassare lo scarico forzato e corrompere le fermate successive
                                 DrawBusHelper(GetLang("stop_forced_unload_pending") or "Stop booked: wait for unload")
                             else
+                                local speed = GetEntitySpeed(vehicle) or 0.0
+                                -- notifica al driver di aprire le porte quando si è fermato alla fermata (senza spam)
+                                if speed < 0.5 and not BusJob.doorsOpen and not BusJob.loadingPeds then
+                                    local now = GetGameTimer()
+                                    if not BusJob.lastDoorNotify or (now - BusJob.lastDoorNotify > 7000) then
+                                        BusJob.lastDoorNotify = now
+                                        PlayLangNotify("open_doors_title", "open_doors_description", "open_doors_soundEffect", "warning", 6000)
+                                    end
+                                end
                                 if not (BusJob.pedsToUnloadNext and BusJob.pedsToUnloadNext > 0) then
                                     DrawBusHelper(GetLang("passenger_startloading"))
                                 end

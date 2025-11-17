@@ -1,4 +1,138 @@
 <!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>UI CONTROLLO TEMP</title>
+    <link rel="stylesheet" href="style/styles.css" />
+  </head>
+  <body>
+  <div class="menu-helper hidden" id="menu-helper">Premi O per aprire il menu</div>
+    <div class="wrap hidden" id="ui-root">
+      <div class="panel" id="panel">
+        <span class="screw tl"></span>
+        <span class="screw tr"></span>
+        <span class="screw bl"></span>
+        <span class="screw br"></span>
+
+        <div class="toprow">
+          <div
+            class="door-pill"
+            id="btn-doors"
+            data-open="false"
+            title="Toggle doors open/closed"
+          >
+            <!-- door icon -->
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M6 3h9a2 2 0 0 1 2 2v15H6z"></path>
+              <path d="M6 10h11"></path>
+              <circle cx="14" cy="13" r="1.2"></circle>
+            </svg>
+            <span class="door-status" id="door-text">APRI PORTE</span>
+          </div>
+        </div>
+
+        <div class="midrow">
+          <!-- COLD -->
+          <div class="mode cold" id="mode-cold" data-active="false">
+            <div class="mode-btn" title="Cold mode">
+              <!-- snowflake -->
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 2v20M12 12l7-4m-7 4l7 4M12 12L5 8m7 4L5 16"></path>
+                <path d="M12 6l3-2M12 6L9 4M12 18l3 2M12 18l-3 2"></path>
+              </svg>
+            </div>
+            <div class="mode-label">FREDDO</div>
+          </div>
+
+          <!-- CENTER -->
+          <div class="center">
+            <div class="temp">
+              <svg
+                id="thermo-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <!-- thermometer icon -->
+                <path d="M10 14a4 4 0 1 0 4 0V5a2 2 0 1 0-4 0z"></path>
+                <circle cx="12" cy="18" r="2.5"></circle>
+                <path d="M12 7v7"></path>
+              </svg>
+              <span id="temp-value">21.4</span>°C
+              <svg
+                id="thermo-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <!-- thermometer icon -->
+                <path d="M10 14a4 4 0 1 0 4 0V5a2 2 0 1 0-4 0z"></path>
+                <circle cx="12" cy="18" r="2.5"></circle>
+                <path d="M12 7v7"></path>
+              </svg>
+            </div>
+            <div class="hint">
+              <div><strong id="device-state">La temperatura è: OK</strong></div>
+              <div><i>Tieni la temperatura stabile</i></div>
+            </div>
+          </div>
+
+          <!-- WARM -->
+          <div class="mode warm" id="mode-warm" data-active="false">
+            <div class="mode-btn" title="Warm mode">
+              <!-- sun -->
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle cx="12" cy="12" r="4"></circle>
+                <path
+                  d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"
+                ></path>
+              </svg>
+            </div>
+            <div class="mode-label">CALDO</div>
+          </div>
+        </div>
+
+        <div class="bottom">
+          <div class="btn on" id="btn-on">ACCENDI</div>
+          <div class="btn off" id="btn-off">SPEGNI</div>
+        </div>
+      </div>
+    </div>
+    <script src="js/script.js"></script>
+  </body>
+</html>
+<!DOCTYPE html>
 <html>
   <head>
     <meta charset="UTF-8" />
