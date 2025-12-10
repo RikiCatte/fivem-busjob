@@ -18,7 +18,10 @@ Config.LevelXP = {
     [10] = 30000,
 }
 
--- now per-model configuration: each model can specify maxPassengers, plate (string or "random") and maxSpeedKmh (0 = disabled)
+-- configurazione per-model: per ogni modello si ouò:
+-- 1) specificare il numero massimo di persone
+-- 2) la targa (stringa o "random")
+-- 3) soglia che se viene superata i passeggeri iniziano a lamentarsi (0 = disabilitata)
 Config.VehicleMaxPassengers = {
     ["bus"] = { maxPassengers = 11, plate = "test", maxSpeedKmh = 80 },
     ["tourbus"] = { maxPassengers = 9, plate = "random", maxSpeedKmh = 80 },
@@ -29,13 +32,13 @@ Config.VehicleMaxPassengers = {
 -- passenger/overspeed tuning
 Config.PassengerOverspeed = {
     enabled = true,
-    -- how much satisfaction is removed on each overspeed panic event
+    -- quanta "soddisfazione" viene tolta ad ogni trigger dell'evento di panico dei passeggeri
     satisfactionDecay = 3,
-    -- minimal interval between subsequent panic vocalizations (ms)
+    -- intervallo minimo tra gli eventi di panico (ms)
     panicCooldown = 5000,
 }
 
--- Comfort e penalità temperatura cabina
+-- comfort e penalità temperatura cabina
 Config.Climate = {
     enabled = true,
     comfortMin = 19.0,      -- °C: in questa fascia nessuna penalità
@@ -44,10 +47,12 @@ Config.Climate = {
     maxDecayPerTick = 8,    -- clamp per evitare picchi
     tickMs = 5000,          -- deve combaciare col tick del thread clima
     notify = true,          -- mostrare notifica quando è troppo caldo/freddo (rate-limited)
-    notifyCooldownMs = 12000
+    notifyCooldownMs = 12000,
+    openDoorsText = "APRI PORTE",
+    closeDoorsText = "CHIUDI PORTE"
 }
 
--- Soglie per lo stato del veicolo (valori inclusivi: >= value -> stato)
+-- soglie per lo stato del veicolo (valori inclusivi: >= value -> stato)
 Config.VehicleHealthThresholds = {
     perfect = 900,
     good = 750,

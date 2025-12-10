@@ -26,7 +26,6 @@ local BusJob = {
     stopTimerActive = false,
     timerThreadRunning = false,
     lastUnloadTime = 0,
-    -- UI / climate state
     acPowered = false,
     acMode = nil, -- 'cold' | 'warm' | nil
     internalTemp = 22.0,
@@ -46,32 +45,43 @@ local function RecalculateTimeBetweenStops(fromIndex, toIndex, avgSpeed, bonus)
     local nextStop = Config.Stops[BusJob.route] and Config.Stops[BusJob.route][toIndex]
 
     if not currStop or not nextStop then
+        BusJob.stopTimeMax = 0
+        BusJob.stopTimeLeft = 0
         return
     end
 
     local currVec = GetStopWorldCoords(currStop)
     local nextVec = GetStopWorldCoords(nextStop)
     if not currVec or not nextVec then
+        BusJob.stopTimeMax = 0
+        BusJob.stopTimeLeft = 0
         return
     end
 
     local dist = #(currVec - nextVec)
     avgSpeed = avgSpeed or 5
     bonus = bonus or 20
-    BusJob.stopTimeMax = math.floor(dist / avgSpeed + bonus)
-    BusJob.stopTimeLeft = BusJob.stopTimeMax
+
+    local tmax = math.max(0, math.floor(dist / avgSpeed + bonus))
+    BusJob.stopTimeMax = tmax
+    BusJob.stopTimeLeft = tmax
 end
 
 -- helper: calcola il tempo tra due coordinate (es. deposito -> prima fermata)
 local function RecalculateTimeBetweenCoords(fromVec, toVec, avgSpeed, bonus)
     if not fromVec or not toVec then
+        BusJob.stopTimeMax = 0
+        BusJob.stopTimeLeft = 0
         return
     end
+
     local dist = #(fromVec - toVec)
     avgSpeed = avgSpeed or 5
     bonus = bonus or 20
-    BusJob.stopTimeMax = math.floor(dist / avgSpeed + bonus)
-    BusJob.stopTimeLeft = BusJob.stopTimeMax
+
+    local tmax = math.max(0, math.floor(dist / avgSpeed + bonus))
+    BusJob.stopTimeMax = tmax
+    BusJob.stopTimeLeft = tmax
 end
 
 -- helper: controlla che nella tabella lingua esista una stringa non vuota per la chiave
@@ -184,16 +194,21 @@ end
 
 -- helper: converte la temperatura motore (°C) in effetto sulla cabina (°C)
 local function CabinHeatFromEngineTemp(engineC)
-    if not engineC or engineC ~= engineC then return 0.0 end
-    local base = 85.0                     -- °C regime normale
+    if not engineC or engineC ~= engineC then
+        return 0.0
+    end
+    local base = 85.0 -- °C regime normale
     local delta = engineC - base
-    local effect = delta * 0.06           -- 10°C -> ~0.6°C in cabina
-    if effect > 6.0 then effect = 6.0 end
-    if effect < -2.0 then effect = -2.0 end
+    local effect = delta * 0.06 -- 10°C -> ~0.6°C in cabina
+    if effect > 6.0 then
+        effect = 6.0
+    end
+    if effect < -2.0 then
+        effect = -2.0
+    end
     return effect
 end
 
--- Helper: resetta lo stato BusJob
 local function ResetBusJob()
     return {
         active = false,
@@ -221,8 +236,8 @@ local function ResetBusJob()
         lastOverspeedPanic = 0,
         stopTimerActive = false,
         timerThreadRunning = false,
-        stopTimeMax = nil,
-        stopTimeLeft = nil,
+        stopTimeMax = 0,
+        stopTimeLeft = 0,
     }
 end
 
@@ -247,29 +262,44 @@ local function SafeSendNUIMessage(msg)
     if not msg then
         return
     end
-    print("[busjob] -> Sending NUI message, type= " .. tostring(msg.type or "(nil)"))
     SendNUIMessage(msg)
-    print("[busjob] <- Sent NUI message, type= " .. tostring(msg.type or "(nil)"))
 end
 
 local function StartOrResumeStopTimer()
     if BusJob.timerThreadRunning then
         return
     end
-    if not BusJob.stopTimerActive or not BusJob.stopTimeLeft or BusJob.stopTimeLeft <= 0 then
+
+    -- normalizzazione di eventuali nil
+    if BusJob.stopTimeLeft == nil then
+        BusJob.stopTimeLeft = 0
+    end
+    if BusJob.stopTimeMax == nil then
+        BusJob.stopTimeMax = BusJob.stopTimeLeft
+    end
+
+    if not BusJob.stopTimerActive or (BusJob.stopTimeLeft or 0) <= 0 then
         return
     end
+
     BusJob.timerThreadRunning = true
     Citizen.CreateThread(function()
-        while BusJob.active and BusJob.stopTimerActive and BusJob.stopTimeLeft and BusJob.stopTimeLeft > 0 do
+        while BusJob.active and BusJob.stopTimerActive and (BusJob.stopTimeLeft or 0) > 0 do
             Citizen.Wait(1000)
-            BusJob.stopTimeLeft = BusJob.stopTimeLeft - 1
+            if not BusJob.active or not BusJob.stopTimerActive then
+                break
+            end
+
+            -- clamp sicuro
+            BusJob.stopTimeLeft = math.max(0, (BusJob.stopTimeLeft or 0) - 1)
+
             SendNUIMessage({
                 type = "updateTime",
-                timeLeft = BusJob.stopTimeLeft,
-                timeMax = BusJob.stopTimeMax,
+                timeLeft = BusJob.stopTimeLeft or 0,
+                timeMax = BusJob.stopTimeMax or (BusJob.stopTimeLeft or 0),
             })
-            if BusJob.stopTimeLeft <= 0 then
+
+            if (BusJob.stopTimeLeft or 0) <= 0 then
                 BusJob.stopTimerActive = false
                 PlayLangNotify("MF_time_expired_title", "MF_time_expired_description", "MF_time_expired_soundEffect", "warning", 6000)
                 SendNUIMessage({ type = "hideRouteUI" })
@@ -660,6 +690,8 @@ local function EnsureClimateVisible()
             doorsOpen = BusJob.doorsOpen,
             mode = BusJob.acMode,
             temp = BusJob.internalTemp,
+            openDoorsText = (Config.Climate and Config.Climate.openDoorsText) or "APRI PORTE",
+            closeDoorsText = (Config.Climate and Config.Climate.closeDoorsText) or "CHIUDI PORTE",
         })
         SendNUIMessage({ action = "helper", show = true })
     end
@@ -702,21 +734,21 @@ RegisterCommand("busui", function()
     end
 end, false)
 
-RegisterCommand("stopbustimer", function()
-    BusJob.stopTimerActive = false
-    if StartOrResumeStopTimer then
-        StartOrResumeStopTimer()
-    end
-    return
-end, false)
+-- RegisterCommand("stopbustimer", function()
+--     BusJob.stopTimerActive = false
+--     if StartOrResumeStopTimer then
+--         StartOrResumeStopTimer()
+--     end
+--     return
+-- end, false)
 
-RegisterCommand("startbustimer", function()
-    BusJob.stopTimerActive = true
-    if StartOrResumeStopTimer then
-        StartOrResumeStopTimer()
-    end
-    return
-end, false)
+-- RegisterCommand("startbustimer", function()
+--     BusJob.stopTimerActive = true
+--     if StartOrResumeStopTimer then
+--         StartOrResumeStopTimer()
+--     end
+--     return
+-- end, false)
 
 -- apre e chiude automaticamente l'UI del clima quando il giocatore entra/esce dal veicolo assegnato durante una missione attiva
 Citizen.CreateThread(function()
@@ -731,7 +763,16 @@ Citizen.CreateThread(function()
             -- se il giocatore è guidatore, è nel veicolo e l'UI non è aperta -> apri
             if isDriver and inVehicle and not BusJob.uiOpen then
                 BusJob.uiOpen = true
-                SendNUIMessage({ action = "show", powered = BusJob.acPowered, doorsOpen = BusJob.doorsOpen, mode = BusJob.acMode, temp = BusJob.internalTemp })
+                SendNUIMessage({
+                    action = "show",
+                    powered = BusJob.acPowered,
+                    doorsOpen = BusJob.doorsOpen,
+                    mode = BusJob.acMode,
+                    temp = BusJob.internalTemp,
+                    openDoorsText = (Config.Climate and Config.Climate.openDoorsText) or "APRI PORTE",
+                    closeDoorsText = (Config.Climate and Config.Climate.closeDoorsText) or "CHIUDI PORTE",
+                })
+
                 -- SetNuiFocus(false, false)
                 SetNuiFocus(true, true)
                 SetNuiFocusKeepInput(true)
@@ -773,7 +814,8 @@ AddEventHandler("busjob:client:creapensiline", function()
             if k.tettoia then
                 local obj = CreateObject(madonna, k.coords.x, k.coords.y, k.coords.z - 1.0, false, false, false)
                 SetEntityHeading(obj, k.coords.w + 180.0)
-                table.insert(pensiline, NetworkGetNetworkIdFromEntity(obj))
+                -- table.insert(pensiline, NetworkGetNetworkIdFromEntity(obj))
+                table.insert(pensiline, obj)
             end
         end
     end
@@ -1145,12 +1187,12 @@ function UnloadAllPassengers()
         SendNUIMessage({
             type = "updateRoute",
             data = {
-                currentStop   = BusJob.currentStop,
-                totalStops    = BusJob.totalStops,
-                nextStop      = GetStopName(BusJob.route, BusJob.currentStop + 1),
-                passengers    = BusJob.passengers,
+                currentStop = BusJob.currentStop,
+                totalStops = BusJob.totalStops,
+                nextStop = GetStopName(BusJob.route, BusJob.currentStop + 1),
+                passengers = BusJob.passengers,
                 maxPassengers = BusJob.maxPassengers,
-                passengerState= BusJob.satisfaction,
+                passengerState = BusJob.satisfaction,
             },
         })
     end)
@@ -1262,12 +1304,18 @@ end
 -- simulazione della temperatura interna: usa temperatura motore reale + passeggeri + A/C
 -- Helper: effetto del motore sulla cabina
 local function CabinHeatFromEngineTemp(engineC)
-    if not engineC or engineC ~= engineC then return 0.0 end  -- NaN guard
-    local base = 85.0                     -- °C regime normale
+    if not engineC or engineC ~= engineC then
+        return 0.0
+    end -- NaN guard
+    local base = 85.0 -- °C regime normale
     local delta = engineC - base
-    local effect = delta * 0.06           -- 10°C -> ~0.6°C in cabina
-    if effect > 6.0 then effect = 6.0 end -- clamp max impatto
-    if effect < -2.0 then effect = -2.0 end
+    local effect = delta * 0.06 -- 10°C -> ~0.6°C in cabina
+    if effect > 6.0 then
+        effect = 6.0
+    end -- clamp max impatto
+    if effect < -2.0 then
+        effect = -2.0
+    end
     return effect
 end
 
@@ -1310,10 +1358,13 @@ Citizen.CreateThread(function()
             -- target e easing verso il target
             local target = baseAmbient + engineEffect + paxEffect + acEffect
             local current = BusJob.internalTemp or 22.0
-            local diff    = target - current
-            local step    = math.max(0.1, math.min(1.2, math.abs(diff) * 0.2))
-            if diff > 0 then current = current + step
-            elseif diff < 0 then current = current - step end
+            local diff = target - current
+            local step = math.max(0.1, math.min(1.2, math.abs(diff) * 0.2))
+            if diff > 0 then
+                current = current + step
+            elseif diff < 0 then
+                current = current - step
+            end
 
             BusJob.internalTemp = math.floor(current * 10 + 0.5) / 10
 
@@ -1326,8 +1377,11 @@ Citizen.CreateThread(function()
                 local t = BusJob.internalTemp or 22.0
 
                 local deltaOut = 0.0
-                if t < minC then deltaOut = (minC - t)
-                elseif t > maxC then deltaOut = (t - maxC) end
+                if t < minC then
+                    deltaOut = (minC - t)
+                elseif t > maxC then
+                    deltaOut = (t - maxC)
+                end
 
                 if deltaOut > 0.0 then
                     local decay = math.min(maxTick, math.floor(deltaOut * perDeg + 0.5))
@@ -1350,25 +1404,28 @@ Citizen.CreateThread(function()
                     SendNUIMessage({
                         type = "updateRoute",
                         data = {
-                            currentStop   = BusJob.currentStop,
-                            totalStops    = BusJob.totalStops,
-                            nextStop      = GetStopName(BusJob.route, BusJob.currentStop + 1),
-                            passengers    = BusJob.passengers,
+                            currentStop = BusJob.currentStop,
+                            totalStops = BusJob.totalStops,
+                            nextStop = GetStopName(BusJob.route, BusJob.currentStop + 1),
+                            passengers = BusJob.passengers,
                             maxPassengers = BusJob.maxPassengers,
-                            passengerState= BusJob.satisfaction,
+                            passengerState = BusJob.satisfaction,
                         },
                     })
                 end
             end
 
             -- Sync stato clima nella NUI
+            openDoorsText = (Config.Climate and Config.Climate.openDoorsText) or "APRI PORTE",
             SendNUIMessage({
                 type = "set",
                 action = "set",
                 powered = BusJob.acPowered,
                 doorsOpen = BusJob.doorsOpen,
                 mode = BusJob.acMode,
-                temp = BusJob.internalTemp
+                temp = BusJob.internalTemp,
+                openDoorsText = (Config.Climate and Config.Climate.openDoorsText) or "APRI PORTE",
+                closeDoorsText = (Config.Climate and Config.Climate.closeDoorsText) or "CHIUDI PORTE",
             })
         else
             Citizen.Wait(2000)
@@ -1441,9 +1498,7 @@ function StartBusMission(missionId)
     if BusJob.vehicleCfg and type(BusJob.vehicleCfg.plate) == "string" then
         local plateLower = string.lower(BusJob.vehicleCfg.plate or "")
         if plateLower ~= "random" and BusJob.vehicleCfg.plate ~= "" then
-            -- print("[busjob] Applying custom plate '" .. tostring(BusJob.vehicleCfg.plate) .. "' to vehicle")
             SetVehicleNumberPlateText(BusJob.vehicle, BusJob.vehicleCfg.plate)
-            -- print("[busjob] Plate applied")
         end
     end
 
